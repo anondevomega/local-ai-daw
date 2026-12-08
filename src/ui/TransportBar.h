@@ -1,0 +1,32 @@
+#pragma once
+
+#include "core/CommandApi.h"
+#include "Theme.h"
+
+namespace loopwright
+{
+/** Top bar: play, stop, record, loop, metronome, tempo, time signature, position. */
+class TransportBar : public juce::Component,
+                     private juce::Timer
+{
+public:
+    TransportBar (CommandApi&);
+
+    std::function<void()> onAudioSettings;
+
+    void resized() override;
+    void paint (juce::Graphics&) override;
+
+private:
+    CommandApi& api;
+
+    juce::TextButton playButton { "Play" }, stopButton { "Stop" }, recordButton { "Rec" },
+                     loopButton { "Loop" }, clickButton { "Click" }, settingsButton { "Audio" };
+    juce::Label tempoLabel, sigLabel, positionLabel, tempoCaption, sigCaption;
+
+    void timerCallback() override;
+    void refresh();
+    void run (const juce::String& name, const juce::var& args = {});
+};
+
+} // namespace loopwright

@@ -1,0 +1,64 @@
+#pragma once
+
+#include "core/CommandApi.h"
+#include "Theme.h"
+
+namespace loopwright
+{
+/** The arrangement: a ruler, track headers on the left and clip lanes on a beat grid.
+    Every edit goes through the CommandApi, so it is undoable and mirrors what an AI can do. */
+class ArrangementView : public juce::Component,
+                        private Session::Listener,
+                        private juce::ValueTree::Listener,
+                        private juce::Timer
+{
+public:
+    explicit ArrangementView (CommandApi&);
+    ~ArrangementView() override;
+
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    /** The selected track, or -1. The device panel follows this. */
+    int getSelectedTrack() const noexcept   { return selectedTrack; }
+    std::function<void()> onSelectionChanged;
+
+    static constexpr int headerWidth = 190, laneHeight = 72, rulerHeight = 26;
+
+private:
+    class Ruler;
+    class Lanes;
+
+    CommandApi& api;
+    juce::Viewport viewport;
+    std::unique_ptr<Ruler> ruler;
+    std::unique_ptr<Lanes> lanes;
+
+    double pixelsPerBeat = 28.0;
+    int selectedTrack = -1;
+    te::EditItemID selectedClip;
+    bool needsUpdate = true;
+    juce::ValueTree watchedState;
+
+    Session& session()  { return api.getSession(); }
+    void songReplaced() override;
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override  { needsUpdate = true; }
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { needsUpdate = true; }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override        { needsUpdate = true; }
+    void timerCallback() override;
+
+    void updateContentSize();
+    void selectTrack (int);
+    void setZoom (double newPixelsPerBeat, int anchorX);
+    void showAddTrackMenu();
+    void deleteSelectedClip();
+
+    double xToBeats (int x) const       { return (x - headerWidth) / pixelsPerBeat; }
+    int beatsToX (double beats) const   { return headerWidth + juce::roundToInt (beats * pixelsPerBeat); }
+    double playheadBeats();
+    /** Track index and clip index (in command API order) for a clip id, or {-1, -1}. */
+    std::pair<int, int> locateClip (te::EditItemID);
+};
+
+} // namespace loopwright

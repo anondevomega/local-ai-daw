@@ -1,0 +1,138 @@
+#include "core/CommandApi.h"
+
+namespace loopwright::tests
+{
+extern tracktion::Engine* engine;
+
+static juce::var json (const char* text)  { return juce::JSON::parse (juce::String (text)); }
+
+class CommandApiTests : public juce::UnitTest
+{
+public:
+    CommandApiTests() : juce::UnitTest ("Command API", "Loopwright") {}
+
+    void runTest() override
+    {
+        Session session (*engine);
+        CommandApi api (session);
+
+        beginTest ("Tool list is well formed");
+        {
+            auto tools = api.listTools();
+            expect (tools.size() >= 20);
+            for (auto& t : *tools.getArray())
+            {
+                expect (t["name"].toString().isNotEmpty());
+                expect (t["description"].toString().isNotEmpty());
+                expectEquals (t["inputSchema"]["type"].toString(), juce::String ("object"));
+            }
+        }
+
+        beginTest ("Unknown commands and missing args fail cleanly");
+        {
+            expect (! api.execute ("no_such_command").ok);
+            auto r = api.execute ("set_tempo", json ("{}"));
+            expect (! r.ok);
+            expect (r.error.contains ("bpm"));
+        }
+
+        beginTest ("Tempo and time signature");
+        {
+            expect (api.execute ("set_tempo", json (R"({"bpm": 128})")).ok);
+            expect (! api.execute ("set_tempo", json (R"({"bpm": 5})")).ok);
+            expect (api.execute ("set_time_signature", json (R"({"numerator": 3, "denominator": 4})")).ok);
+            auto state = api.execute ("get_song_state").data;
+            expectWithinAbsoluteError ((double) state["tempo_bpm"], 128.0, 0.001);
+            expectEquals (state["time_signature"].toString(), juce::String ("3/4"));
+        }
+
+        beginTest ("Tracks, clips and notes");
+        {
+            api.execute ("new_song");
+            auto t = api.execute ("create_track", json (R"({"kind": "midi", "name": "Bass"})"));
+            expect (t.ok);
+            expectEquals ((int) t.data["index"], 0);
+            expect (api.execute ("create_track", json (R"({"kind": "audio"})")).ok);
+
+            // MIDI clips only go on MIDI tracks
+            expect (! api.execute ("create_midi_clip", json (R"({"track": 1, "start_beats": 0, "length_beats": 4})")).ok);
+
+            auto c = api.execute ("create_midi_clip", json (R"({"track": 0, "start_beats": 4, "length_beats": 8})"));
+            expect (c.ok, c.error);
+            expectWithinAbsoluteError ((double) c.data["start_beats"], 4.0, 0.0001);
+            expectWithinAbsoluteError ((double) c.data["length_beats"], 8.0, 0.0001);
+
+            auto w = api.execute ("write_notes", json (R"({"track": 0, "clip": 0, "notes": [
+                {"pitch": 36, "start": 0, "length": 1, "velocity": 110},
+                {"pitch": 36, "start": 2, "length": 1},
+                {"pitch": 43, "start": 3, "length": 0.5}]})"));
+            expect (w.ok, w.error);
+            expectEquals ((int) w.data["note_count"], 3);
+
+            auto notes = api.execute ("get_notes", json (R"({"track": 0, "clip": 0})"));
+            expect (notes.ok);
+            expectEquals (notes.data.size(), 3);
+
+            expect (! api.execute ("write_notes", json (R"({"track": 0, "clip": 0, "notes": [{"pitch": 200, "start": 0, "length": 1}]})")).ok);
+
+            auto state = api.execute ("get_song_state").data;
+            expectEquals (state["tracks"].size(), 2);
+            expectEquals (state["tracks"][0]["kind"].toString(), juce::String ("midi"));
+            expectEquals ((int) state["tracks"][0]["clips"][0]["note_count"], 3);
+        }
+
+        beginTest ("Mixer settings");
+        {
+            expect (api.execute ("set_track_volume", json (R"({"track": 0, "db": -6})")).ok);
+            expect (api.execute ("set_track_pan", json (R"({"track": 0, "pan": -0.5})")).ok);
+            expect (api.execute ("set_track_mute", json (R"({"track": 1, "mute": true})")).ok);
+            auto state = api.execute ("get_song_state").data;
+            expectWithinAbsoluteError ((double) state["tracks"][0]["volume_db"], -6.0, 0.01);
+            expectWithinAbsoluteError ((double) state["tracks"][0]["pan"], -0.5, 0.01);
+            expect ((bool) state["tracks"][1]["mute"]);
+            expect (! api.execute ("rename_track", json (R"({"track": 9, "name": "x"})")).ok);
+        }
+
+        beginTest ("Undo reverses an AI change in one step");
+        {
+            auto before = api.execute ("get_song_state").data["tracks"].size();
+            expect (api.execute ("create_track", json (R"({"kind": "midi"})")).ok);
+            expectEquals (api.execute ("get_song_state").data["tracks"].size(), before + 1);
+            expect (api.execute ("undo").ok);
+            expectEquals (api.execute ("get_song_state").data["tracks"].size(), before);
+        }
+
+        beginTest ("Save and reopen keeps tracks and notes");
+        {
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("loopwright_test.lwsong");
+            file.deleteFile();
+            auto saved = api.execute ("save_song", juce::JSON::parse ("{\"path\": " + juce::JSON::toString (file.getFullPathName()) + "}"));
+            expect (saved.ok, saved.error);
+            expect (file.existsAsFile());
+
+            api.execute ("new_song");
+            expectEquals (api.execute ("get_song_state").data["tracks"].size(), 0);
+
+            auto opened = api.execute ("open_song", juce::JSON::parse ("{\"path\": " + juce::JSON::toString (file.getFullPathName()) + "}"));
+            expect (opened.ok, opened.error);
+            auto state = opened.data;
+            expectEquals (state["tracks"].size(), 2);
+            expectEquals (state["tracks"][0]["name"].toString(), juce::String ("Bass"));
+            expectEquals (state["tracks"][0]["kind"].toString(), juce::String ("midi"));
+            expectEquals ((int) state["tracks"][0]["clips"][0]["note_count"], 3);
+            file.deleteFile();
+        }
+
+        beginTest ("JSON bridge entry point");
+        {
+            auto out = juce::JSON::parse (api.executeJson (R"({"name": "set_tempo", "arguments": {"bpm": 92}})"));
+            expect ((bool) out["ok"]);
+            auto bad = juce::JSON::parse (api.executeJson ("not json"));
+            expect (! (bool) bad["ok"]);
+        }
+    }
+};
+
+static CommandApiTests commandApiTests;
+
+} // namespace loopwright::tests

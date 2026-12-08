@@ -1,0 +1,115 @@
+#include "core/CommandApi.h"
+#include "ui/MainComponent.h"
+
+namespace loopwright
+{
+class LoopwrightApplication : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override       { return "Loopwright"; }
+    const juce::String getApplicationVersion() override    { return "0.1.0"; }
+    bool moreThanOneInstanceAllowed() override             { return false; }
+
+    void initialise (const juce::String& commandLine) override
+    {
+        engine = std::make_unique<te::Engine> ("Loopwright");
+        session = std::make_unique<Session> (*engine);
+        api = std::make_unique<CommandApi> (*session);
+        window = std::make_unique<MainWindow> (*api);
+
+        if (commandLine.contains ("--demo"))
+            buildDemoSong();
+    }
+
+    void shutdown() override
+    {
+        window = nullptr;
+        api = nullptr;
+        session = nullptr;
+        engine = nullptr;
+    }
+
+    void systemRequestedQuit() override
+    {
+        if (window == nullptr)
+        {
+            quit();
+            return;
+        }
+
+        window->content().confirmQuit ([] (bool ok) { if (ok) juce::JUCEApplication::quit(); });
+    }
+
+private:
+    /** A tiny song built only through the command API: the same calls an AI agent makes. */
+    void buildDemoSong()
+    {
+        auto run = [this] (const char* name, const char* json) { api->execute (name, juce::JSON::parse (json)); };
+
+        run ("set_tempo", R"({"bpm": 122})");
+        run ("create_track", R"({"kind": "midi", "name": "Drums"})");
+        run ("create_track", R"({"kind": "midi", "name": "Bass"})");
+        run ("create_track", R"({"kind": "midi", "name": "Chords"})");
+        run ("create_track", R"({"kind": "audio", "name": "Vocals"})");
+
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            auto start = juce::String (bar * 4);
+            run ("create_midi_clip", ("{\"track\": 0, \"start_beats\": " + start + ", \"length_beats\": 4, \"name\": \"Beat\"}").toRawUTF8());
+            run ("write_notes", ("{\"track\": 0, \"clip\": " + juce::String (bar) + ", \"notes\": ["
+                                 "{\"pitch\": 36, \"start\": 0, \"length\": 0.25}, {\"pitch\": 36, \"start\": 1, \"length\": 0.25},"
+                                 "{\"pitch\": 36, \"start\": 2, \"length\": 0.25}, {\"pitch\": 36, \"start\": 3, \"length\": 0.25},"
+                                 "{\"pitch\": 38, \"start\": 1, \"length\": 0.25}, {\"pitch\": 38, \"start\": 3, \"length\": 0.25},"
+                                 "{\"pitch\": 42, \"start\": 0.5, \"length\": 0.25}, {\"pitch\": 42, \"start\": 1.5, \"length\": 0.25},"
+                                 "{\"pitch\": 42, \"start\": 2.5, \"length\": 0.25}, {\"pitch\": 42, \"start\": 3.5, \"length\": 0.25}]}").toRawUTF8());
+        }
+
+        run ("create_midi_clip", R"({"track": 1, "start_beats": 0, "length_beats": 16, "name": "Bassline"})");
+        run ("write_notes", R"({"track": 1, "clip": 0, "notes": [
+            {"pitch": 33, "start": 0, "length": 1.5}, {"pitch": 33, "start": 2, "length": 0.5}, {"pitch": 36, "start": 3, "length": 1},
+            {"pitch": 29, "start": 4, "length": 1.5}, {"pitch": 29, "start": 6, "length": 0.5}, {"pitch": 31, "start": 7, "length": 1},
+            {"pitch": 36, "start": 8, "length": 1.5}, {"pitch": 36, "start": 10, "length": 0.5}, {"pitch": 38, "start": 11, "length": 1},
+            {"pitch": 31, "start": 12, "length": 2}, {"pitch": 33, "start": 14, "length": 2}]})");
+
+        run ("create_midi_clip", R"({"track": 2, "start_beats": 0, "length_beats": 16, "name": "Am F C G"})");
+        run ("write_notes", R"({"track": 2, "clip": 0, "notes": [
+            {"pitch": 57, "start": 0, "length": 4}, {"pitch": 60, "start": 0, "length": 4}, {"pitch": 64, "start": 0, "length": 4},
+            {"pitch": 53, "start": 4, "length": 4}, {"pitch": 57, "start": 4, "length": 4}, {"pitch": 60, "start": 4, "length": 4},
+            {"pitch": 55, "start": 8, "length": 4}, {"pitch": 60, "start": 8, "length": 4}, {"pitch": 64, "start": 8, "length": 4},
+            {"pitch": 55, "start": 12, "length": 4}, {"pitch": 59, "start": 12, "length": 4}, {"pitch": 62, "start": 12, "length": 4}]})");
+
+        run ("set_loop", R"({"start_beats": 0, "length_beats": 16})");
+        run ("set_position", R"({"beats": 6})");
+    }
+
+    class MainWindow : public juce::DocumentWindow
+    {
+    public:
+        explicit MainWindow (CommandApi& api)
+            : DocumentWindow ("Loopwright", Palette::background, DocumentWindow::allButtons)
+        {
+            setUsingNativeTitleBar (true);
+            setContentOwned (new MainComponent (api), true);
+            setResizable (true, true);
+            setResizeLimits (900, 560, 10000, 10000);
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+        }
+
+        MainComponent& content()    { return *static_cast<MainComponent*> (getContentComponent()); }
+
+        void closeButtonPressed() override
+        {
+            juce::JUCEApplication::getInstance()->systemRequestedQuit();
+        }
+    };
+
+    std::unique_ptr<te::Engine> engine;
+    std::unique_ptr<Session> session;
+    std::unique_ptr<CommandApi> api;
+    std::unique_ptr<MainWindow> window;
+};
+
+} // namespace loopwright
+
+START_JUCE_APPLICATION (loopwright::LoopwrightApplication)

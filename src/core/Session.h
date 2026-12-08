@@ -1,0 +1,65 @@
+#pragma once
+
+#include <tracktion_engine/tracktion_engine.h>
+
+namespace loopwright
+{
+namespace te = tracktion;
+
+/** The kind of a track as the user sees it. Tracktion uses one AudioTrack type for
+    both; we keep the user-facing kind as a property on the track's state. */
+enum class TrackKind { audio, midi };
+
+/** Owns the Tracktion Engine and the open song (an Edit), and offers the small set of
+    lookups the command API and the UI share. All calls run on the message thread. */
+class Session
+{
+public:
+    explicit Session (te::Engine&);
+    ~Session();
+
+    te::Engine& getEngine() noexcept         { return engine; }
+    te::Edit& getEdit() noexcept             { return *edit; }
+    te::TransportControl& getTransport()     { return edit->getTransport(); }
+    juce::UndoManager& getUndoManager()      { return edit->getUndoManager(); }
+
+    /** Replaces the song with an empty one. The file is where it will be saved. */
+    void newSong (const juce::File& file = {});
+    juce::Result openSong (const juce::File&);
+    juce::Result saveSong (const juce::File& asFile = {});
+    juce::File getSongFile() const;
+
+    //==============================================================================
+    juce::Array<te::AudioTrack*> getTracks() const;
+    te::AudioTrack* getTrack (int index) const;
+    te::AudioTrack* insertTrack (TrackKind, const juce::String& name);
+    static TrackKind getKind (const te::Track&);
+
+    /** A track's clips ordered by start time. Clip indexes in the command API use this order. */
+    static std::vector<te::Clip*> getClipsInOrder (te::ClipTrack&);
+    static juce::String kindToString (TrackKind k)  { return k == TrackKind::midi ? "midi" : "audio"; }
+
+    /** Seconds per beat helpers, using the song's tempo map. */
+    double beatsToSeconds (double beats) const;
+    double secondsToBeats (double seconds) const;
+    int getBeatsPerBar() const;
+
+    /** Listeners hear about the song being replaced (new/open), so views can rebind. */
+    struct Listener
+    {
+        virtual ~Listener() = default;
+        virtual void songReplaced() = 0;
+    };
+    void addListener (Listener* l)      { listeners.add (l); }
+    void removeListener (Listener* l)   { listeners.remove (l); }
+
+private:
+    te::Engine& engine;
+    std::unique_ptr<te::Edit> edit;
+    juce::ListenerList<Listener> listeners;
+
+    void setEdit (std::unique_ptr<te::Edit>);
+    static juce::File defaultSongFile();
+};
+
+} // namespace loopwright

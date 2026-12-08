@@ -1,0 +1,145 @@
+#include "Session.h"
+
+namespace loopwright
+{
+static const juce::Identifier trackKindProperty ("loopwrightKind");
+
+Session::Session (te::Engine& e) : engine (e)
+{
+    newSong();
+}
+
+Session::~Session()
+{
+    if (edit != nullptr)
+        edit->getTransport().stop (false, true);
+}
+
+juce::File Session::defaultSongFile()
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Loopwright");
+    return dir.getNonexistentChildFile ("Untitled", ".lwsong", false);
+}
+
+void Session::setEdit (std::unique_ptr<te::Edit> newEdit)
+{
+    if (edit != nullptr)
+        edit->getTransport().stop (false, true);
+
+    edit = std::move (newEdit);
+    edit->playInStopEnabled = true;
+    edit->getTransport().ensureContextAllocated();
+    listeners.call ([] (Listener& l) { l.songReplaced(); });
+}
+
+void Session::newSong (const juce::File& file)
+{
+    auto target = file == juce::File() ? defaultSongFile() : file;
+    auto newEdit = te::createEmptyEdit (engine, target);
+
+    // Tracktion starts a new Edit with one default track; a new song starts empty.
+    for (auto* t : te::getAudioTracks (*newEdit))
+        newEdit->deleteTrack (t);
+
+    setEdit (std::move (newEdit));
+    edit->getUndoManager().clearUndoHistory();
+}
+
+juce::Result Session::openSong (const juce::File& file)
+{
+    if (! file.existsAsFile())
+        return juce::Result::fail ("No song file at " + file.getFullPathName());
+
+    auto loaded = te::loadEditFromFile (engine, file);
+
+    if (loaded == nullptr)
+        return juce::Result::fail ("Could not read " + file.getFileName());
+
+    setEdit (std::move (loaded));
+    return juce::Result::ok();
+}
+
+juce::Result Session::saveSong (const juce::File& asFile)
+{
+    auto target = asFile == juce::File() ? getSongFile() : asFile;
+
+    if (! target.getParentDirectory().createDirectory())
+        return juce::Result::fail ("Could not create folder " + target.getParentDirectory().getFullPathName());
+
+    te::EditFileOperations ops (*edit);
+
+    if (! ops.writeToFile (target, false))
+        return juce::Result::fail ("Could not write " + target.getFullPathName());
+
+    if (asFile != juce::File())
+        edit->editFileRetriever = [target] { return target; };
+
+    edit->resetChangedStatus();
+    return juce::Result::ok();
+}
+
+juce::File Session::getSongFile() const
+{
+    return edit->editFileRetriever ? edit->editFileRetriever() : juce::File();
+}
+
+//==============================================================================
+juce::Array<te::AudioTrack*> Session::getTracks() const
+{
+    return te::getAudioTracks (*edit);
+}
+
+te::AudioTrack* Session::getTrack (int index) const
+{
+    auto tracks = getTracks();
+    return juce::isPositiveAndBelow (index, tracks.size()) ? tracks.getUnchecked (index) : nullptr;
+}
+
+te::AudioTrack* Session::insertTrack (TrackKind kind, const juce::String& name)
+{
+    auto tracks = getTracks();
+    auto* preceding = tracks.isEmpty() ? nullptr : static_cast<te::Track*> (tracks.getLast());
+    auto track = edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, preceding), nullptr);
+
+    if (track == nullptr)
+        return nullptr;
+
+    track->state.setProperty (trackKindProperty, kindToString (kind), &edit->getUndoManager());
+    track->setName (name.isNotEmpty() ? name
+                                      : (kind == TrackKind::midi ? "MIDI " : "Audio ") + juce::String (tracks.size() + 1));
+    return track.get();
+}
+
+TrackKind Session::getKind (const te::Track& t)
+{
+    return t.state.getProperty (trackKindProperty).toString() == "midi" ? TrackKind::midi : TrackKind::audio;
+}
+
+std::vector<te::Clip*> Session::getClipsInOrder (te::ClipTrack& t)
+{
+    std::vector<te::Clip*> clips (t.getClips().begin(), t.getClips().end());
+    std::stable_sort (clips.begin(), clips.end(),
+                      [] (auto* a, auto* b) { return a->getPosition().getStart() < b->getPosition().getStart(); });
+    return clips;
+}
+
+//==============================================================================
+double Session::beatsToSeconds (double beats) const
+{
+    return edit->tempoSequence.toTime (te::BeatPosition::fromBeats (beats)).inSeconds();
+}
+
+double Session::secondsToBeats (double seconds) const
+{
+    return edit->tempoSequence.toBeats (te::TimePosition::fromSeconds (seconds)).inBeats();
+}
+
+int Session::getBeatsPerBar() const
+{
+    if (auto* ts = edit->tempoSequence.getTimeSig (0))
+        return ts->numerator.get();
+
+    return 4;
+}
+
+} // namespace loopwright

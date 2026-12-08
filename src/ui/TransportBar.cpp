@@ -1,0 +1,162 @@
+#include "TransportBar.h"
+
+namespace loopwright
+{
+static juce::var objWith (const char* key, juce::var value)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty (key, value);
+    return juce::var (o);
+}
+
+TransportBar::TransportBar (CommandApi& a) : api (a)
+{
+    for (auto* b : { &playButton, &stopButton, &recordButton, &loopButton, &clickButton, &settingsButton })
+        addAndMakeVisible (b);
+
+    playButton.onClick   = [this] { run ("play"); };
+    stopButton.onClick   = [this]
+    {
+        // Second press of stop returns to the start, like most DAWs.
+        if (! api.getSession().getTransport().isPlaying())
+            run ("set_position", objWith ("beats", 0));
+        run ("stop");
+    };
+    recordButton.onClick = [this] { run (api.getSession().getTransport().isRecording() ? "stop" : "record"); };
+    clickButton.onClick  = [this] { run ("set_metronome", objWith ("enabled", ! api.getSession().getEdit().clickTrackEnabled.get())); };
+    loopButton.onClick   = [this]
+    {
+        auto& tc = api.getSession().getTransport();
+        auto& s = api.getSession();
+        auto range = tc.getLoopRange();
+        auto start = s.secondsToBeats (range.getStart().inSeconds());
+        auto len = s.secondsToBeats (range.getEnd().inSeconds()) - start;
+
+        if (len <= 0.0)
+        {
+            start = 0.0;
+            len = s.getBeatsPerBar() * 4.0;
+        }
+
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("start_beats", start);
+        o->setProperty ("length_beats", len);
+        o->setProperty ("enabled", ! tc.looping.get());
+        run ("set_loop", juce::var (o));
+    };
+    settingsButton.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
+
+    recordButton.setColour (juce::TextButton::buttonOnColourId, Palette::record);
+
+    auto setupValue = [this] (juce::Label& l)
+    {
+        addAndMakeVisible (l);
+        l.setEditable (false, true, false);
+        l.setJustificationType (juce::Justification::centred);
+        l.setColour (juce::Label::backgroundColourId, Palette::panelRaised);
+        l.setColour (juce::Label::outlineColourId, Palette::outline);
+        l.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+    };
+    setupValue (tempoLabel);
+    setupValue (sigLabel);
+
+    tempoLabel.onTextChange = [this] { run ("set_tempo", objWith ("bpm", tempoLabel.getText().getDoubleValue())); };
+    sigLabel.onTextChange = [this]
+    {
+        auto parts = juce::StringArray::fromTokens (sigLabel.getText(), "/", "");
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("numerator", parts[0].getIntValue());
+        o->setProperty ("denominator", parts[1].getIntValue());
+        run ("set_time_signature", juce::var (o));
+    };
+
+    for (auto* c : { &tempoCaption, &sigCaption })
+    {
+        addAndMakeVisible (c);
+        c->setColour (juce::Label::textColourId, Palette::textDim);
+        c->setFont (juce::FontOptions (11.0f));
+        c->setJustificationType (juce::Justification::centredRight);
+    }
+    tempoCaption.setText ("BPM", juce::dontSendNotification);
+    sigCaption.setText ("SIG", juce::dontSendNotification);
+
+    addAndMakeVisible (positionLabel);
+    positionLabel.setJustificationType (juce::Justification::centred);
+    positionLabel.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 18.0f, juce::Font::bold));
+    positionLabel.setColour (juce::Label::backgroundColourId, Palette::background);
+
+    refresh();
+    startTimerHz (30);
+}
+
+void TransportBar::run (const juce::String& name, const juce::var& args)
+{
+    api.execute (name, args);
+    refresh();
+}
+
+void TransportBar::refresh()
+{
+    auto& s = api.getSession();
+    auto& edit = s.getEdit();
+    auto& tc = s.getTransport();
+
+    playButton.setToggleState (tc.isPlaying(), juce::dontSendNotification);
+    recordButton.setToggleState (tc.isRecording(), juce::dontSendNotification);
+    loopButton.setToggleState (tc.looping.get(), juce::dontSendNotification);
+    clickButton.setToggleState (edit.clickTrackEnabled.get(), juce::dontSendNotification);
+
+    if (! tempoLabel.isBeingEdited())
+        tempoLabel.setText (juce::String (edit.tempoSequence.getTempo (0)->getBpm(), 2), juce::dontSendNotification);
+
+    if (! sigLabel.isBeingEdited())
+        sigLabel.setText (edit.tempoSequence.getTimeSig (0)->getStringTimeSig(), juce::dontSendNotification);
+
+    auto beats = s.secondsToBeats (tc.getPosition().inSeconds()) + 1.0e-6; // avoid 5.99999 showing as the previous 16th
+    auto perBar = s.getBeatsPerBar();
+    auto bar = (int) std::floor (beats / perBar) + 1;
+    auto beat = (int) std::floor (std::fmod (beats, (double) perBar)) + 1;
+    auto sixteenth = (int) std::floor (std::fmod (beats, 1.0) * 4.0) + 1;
+    positionLabel.setText (juce::String (bar) + " . " + juce::String (beat) + " . " + juce::String (sixteenth),
+                           juce::dontSendNotification);
+}
+
+void TransportBar::timerCallback()
+{
+    refresh();
+}
+
+void TransportBar::paint (juce::Graphics& g)
+{
+    g.fillAll (Palette::panel);
+    g.setColour (Palette::outline);
+    g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+}
+
+void TransportBar::resized()
+{
+    auto r = getLocalBounds().reduced (10, 8);
+
+    tempoCaption.setBounds (r.removeFromLeft (34));
+    tempoLabel.setBounds (r.removeFromLeft (72));
+    r.removeFromLeft (8);
+    sigCaption.setBounds (r.removeFromLeft (30));
+    sigLabel.setBounds (r.removeFromLeft (52));
+    r.removeFromLeft (8);
+    clickButton.setBounds (r.removeFromLeft (52));
+
+    settingsButton.setBounds (r.removeFromRight (64));
+
+    auto centre = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 420), r.getHeight());
+    playButton.setBounds (centre.removeFromLeft (56));
+    centre.removeFromLeft (4);
+    stopButton.setBounds (centre.removeFromLeft (56));
+    centre.removeFromLeft (4);
+    recordButton.setBounds (centre.removeFromLeft (56));
+    centre.removeFromLeft (4);
+    loopButton.setBounds (centre.removeFromLeft (56));
+    centre.removeFromLeft (12);
+    positionLabel.setBounds (centre);
+}
+
+} // namespace loopwright
