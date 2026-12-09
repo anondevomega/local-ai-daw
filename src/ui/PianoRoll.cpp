@@ -25,6 +25,10 @@ juce::String pitchName (int pitch)   { return juce::MidiMessage::getMidiNoteName
 PianoRoll::PianoRoll (CommandApi& a) : api (a)
 {
     addAndMakeVisible (gridBox);
+    addAndMakeVisible (drawButton);
+    drawButton.setClickingTogglesState (true);
+    drawButton.setTooltip ("Draw mode (B): click to add notes. Off: drag to select, double-click to add.");
+    drawButton.onClick = [this] { setDrawMode (drawButton.getToggleState()); };
     gridBox.addItem ("Grid 1/4", 1);
     gridBox.addItem ("Grid 1/8", 2);
     gridBox.addItem ("Grid 1/16", 3);
@@ -39,7 +43,7 @@ PianoRoll::PianoRoll (CommandApi& a) : api (a)
     };
 
     addAndMakeVisible (hint);
-    hint.setText ("Click to draw, drag to move or resize, Delete removes. Alt+scroll zooms rows, Cmd+scroll zooms time.", juce::dontSendNotification);
+    hint.setText ("B = draw mode. Drag empty space to select, double-click adds a note, Cmd+A selects all, Delete removes.", juce::dontSendNotification);
     hint.setColour (juce::Label::textColourId, Palette::textDim);
     hint.setFont (juce::FontOptions (12.0f));
 
@@ -118,7 +122,8 @@ void PianoRoll::zoomRows (int delta)
 void PianoRoll::resized()
 {
     gridBox.setBounds (keyWidth + 4, 4, 92, 22);
-    hint.setBounds (keyWidth + 104, 4, juce::jmax (0, getWidth() - keyWidth - 104 - 260), 22);
+    drawButton.setBounds (keyWidth + 104, 4, 78, 22);
+    hint.setBounds (keyWidth + 190, 4, juce::jmax (0, getWidth() - keyWidth - 190 - 260), 22);
     clampScroll();
 }
 
@@ -277,6 +282,14 @@ void PianoRoll::paint (juce::Graphics& g)
         g.fillRoundedRectangle (r.toFloat(), 2.5f);
     }
 
+    if (drag.mode == Mode::marquee)
+    {
+        g.setColour (Appearance::accent().withAlpha (0.18f));
+        g.fillRect (marquee);
+        g.setColour (Appearance::accent());
+        g.drawRect (marquee, 1);
+    }
+
     // Playhead
     auto head = session().secondsToBeats (session().getTransport().getPosition().inSeconds()) - mc->getStartBeat().inBeats();
     auto hx = beatToX (head);
@@ -413,6 +426,16 @@ void PianoRoll::mouseDown (const juce::MouseEvent& e)
     {
         if (! e.mods.isShiftDown())
             selection.clear();
+
+        if (! drawMode)
+        {
+            drag.mode = Mode::marquee;
+            marqueeStart = p;
+            marquee = { p.x, p.y, 0, 0 };
+            repaint();
+            return;
+        }
+
         drag.mode = Mode::create;
         drag.newPitch = pitch;
         drag.newStart = juce::jmax (0.0, snapDown (beat));
@@ -464,6 +487,13 @@ void PianoRoll::mouseDrag (const juce::MouseEvent& e)
         drag.dLength = newLength - drag.grabbed->getLengthBeats().inBeats();
         drag.moved = true;
     }
+    else if (drag.mode == Mode::marquee)
+    {
+        marquee = juce::Rectangle<int>::leftTopRightBottom (juce::jmin (marqueeStart.x, e.x), juce::jmin (marqueeStart.y, e.y),
+                                                             juce::jmax (marqueeStart.x, e.x), juce::jmax (marqueeStart.y, e.y))
+                      .getIntersection (juce::Rectangle<int> (keyWidth, toolbarHeight + rulerHeight, getWidth() - keyWidth, getHeight()));
+        drag.moved = true;
+    }
     else if (drag.mode == Mode::create)
     {
         drag.newLength = juce::jmax (gridStep, snap (beat) - drag.newStart);
@@ -483,22 +513,17 @@ void PianoRoll::mouseUp (const juce::MouseEvent& e)
         if (auto* t = getTrack())
             t->turnOffGuideNotes();
     }
+    else if (mode == Mode::marquee)
+    {
+        if (auto* mc = getClip())
+            for (auto* n : mc->getSequence().getNotes())
+                if (marquee.intersects (noteRect (*n, false)) && ! isSelected (*n))
+                    selection.add (n->state);
+        marquee = {};
+    }
     else if (mode == Mode::create)
     {
-        int ti = -1, ci = -1;
-        if (getClip (&ti, &ci) != nullptr)
-        {
-            auto pitch = drag.newPitch;
-            auto start = drag.newStart, length = drag.newLength;
-            auto note = args ({ { "pitch", pitch }, { "start", start }, { "length", length }, { "velocity", 100 } });
-            auto r = api.execute ("write_notes", args ({ { "track", ti }, { "clip", ci }, { "notes", juce::Array<juce::var> { note } } }));
-
-            if (r.ok)
-                if (auto* mc = getClip())
-                    for (auto* n : mc->getSequence().getNotes())
-                        if (n->getNoteNumber() == pitch && std::abs (n->getStartBeat().inBeats() - start) < 1.0e-6)
-                            selection = { n->state };
-        }
+        createNoteAt (drag.newStart, drag.newPitch, drag.newLength);
     }
     else if ((mode == Mode::move || mode == Mode::resize) && moved)
     {
@@ -511,6 +536,42 @@ void PianoRoll::mouseUp (const juce::MouseEvent& e)
 
     drag = {};
     needsRepaint = true;
+    repaint();
+}
+
+void PianoRoll::createNoteAt (double start, int pitch, double length)
+{
+    int ti = -1, ci = -1;
+    if (getClip (&ti, &ci) == nullptr)
+        return;
+
+    auto note = args ({ { "pitch", pitch }, { "start", start }, { "length", length }, { "velocity", 100 } });
+    auto r = api.execute ("write_notes", args ({ { "track", ti }, { "clip", ci }, { "notes", juce::Array<juce::var> { note } } }));
+
+    if (r.ok)
+        if (auto* mc = getClip())
+            for (auto* n : mc->getSequence().getNotes())
+                if (n->getNoteNumber() == pitch && std::abs (n->getStartBeat().inBeats() - start) < 1.0e-6)
+                    selection = { n->state };
+}
+
+void PianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    auto p = e.getPosition();
+    if (getClip() == nullptr || p.x < keyWidth || p.y < toolbarHeight + rulerHeight || noteAt (p) != nullptr)
+        return;
+
+    createNoteAt (juce::jmax (0.0, snapDown (xToBeat (p.x))), yToPitch (p.y), gridStep);
+    preview (yToPitch (p.y), 100);
+    needsRepaint = true;
+    repaint();
+}
+
+void PianoRoll::setDrawMode (bool on)
+{
+    drawMode = on;
+    drawButton.setToggleState (on, juce::dontSendNotification);
+    setMouseCursor (on ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     repaint();
 }
 
@@ -619,6 +680,7 @@ bool PianoRoll::keyPressed (const juce::KeyPress& key)
     auto perBar = (double) session().getBeatsPerBar();
 
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)  { deleteSelected(); return true; }
+    if (! cmd && (key.getTextCharacter() == 'b' || key.getTextCharacter() == 'B'))  { setDrawMode (! drawMode); return true; }
     if (cmd && key.getTextCharacter() == 'a')                                    { selectAll(); return true; }
     if (cmd && key.getTextCharacter() == 'd')                                    { duplicateSelected(); return true; }
     if (key.getModifiers().isAltDown() && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+' || key.getTextCharacter() == '-'))

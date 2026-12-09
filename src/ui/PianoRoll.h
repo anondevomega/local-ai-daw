@@ -27,6 +27,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -38,6 +39,12 @@ private:
     te::EditItemID clipId;
     juce::ComboBox gridBox;
     juce::Label hint;
+    juce::TextButton drawButton { "Draw (B)" };
+    bool drawMode = false;
+    juce::Rectangle<int> marquee;
+    juce::Point<int> marqueeStart;
+    void setDrawMode (bool);
+    void createNoteAt (double beat, int pitch, double length);
 
     double pixelsPerBeat = 80.0;
     double scrollBeats = 0.0;
