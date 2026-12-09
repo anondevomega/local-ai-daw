@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Session.h"
+#include "PluginCatalog.h"
 
 namespace loopwright
 {
@@ -82,10 +83,12 @@ public:
     /** All commands as tool definitions: [{name, description, inputSchema}]. */
     juce::var listTools() const;
 
-    Session& getSession() noexcept  { return session; }
+    Session& getSession() noexcept          { return session; }
+    PluginCatalog& getCatalog() noexcept    { return catalog; }
 
 private:
     Session& session;
+    PluginCatalog catalog;
     std::vector<CommandSpec> commands;
 
     const CommandSpec* find (const juce::String&) const;
@@ -93,5 +96,7 @@ private:
 
 /** Registers the built-in command set (transport, song, tracks, clips, notes, undo). */
 void registerCoreCommands (CommandApi&);
+/** Registers plugin and device-chain commands. */
+void registerDeviceCommands (CommandApi&);
 
 } // namespace loopwright

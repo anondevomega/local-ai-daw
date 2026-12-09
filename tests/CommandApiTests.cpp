@@ -123,6 +123,61 @@ public:
             file.deleteFile();
         }
 
+        beginTest ("Plugins: list, load, parameters, chain order");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi", "name": "Synth"})"));
+            api.execute ("create_track", json (R"({"kind": "audio", "name": "Audio"})"));
+
+            auto list = api.execute ("list_plugins", json (R"({"kind": "instrument"})"));
+            expect (list.ok);
+            expect ((int) list.data["total"] >= 2);
+
+            // Instruments need a MIDI track
+            expect (! api.execute ("load_plugin", json (R"({"track": 1, "plugin": "Four Osc Synth"})")).ok);
+            expect (! api.execute ("load_plugin", json (R"({"track": 0, "plugin": "no such plugin"})")).ok);
+
+            auto synth = api.execute ("load_plugin", json (R"({"track": 0, "plugin": "four osc"})"));
+            expect (synth.ok, synth.error);
+            expectEquals (synth.data["kind"].toString(), juce::String ("instrument"));
+
+            auto reverb = api.execute ("load_plugin", json (R"({"track": 0, "plugin": "builtin:reverb"})"));
+            expect (reverb.ok, reverb.error);
+            expect (api.execute ("load_plugin", json (R"({"track": 0, "plugin": "Delay"})")).ok);
+
+            auto devices = api.execute ("get_devices", json (R"({"track": 0})")).data;
+            expectEquals (devices.size(), 3);
+            expectEquals (devices[0]["kind"].toString(), juce::String ("instrument"));
+            expectEquals (devices[1]["name"].toString(), reverb.data["name"].toString());
+
+            // Loading another instrument replaces the first
+            expect (api.execute ("load_plugin", json (R"({"track": 0, "plugin": "Sampler"})")).ok);
+            devices = api.execute ("get_devices", json (R"({"track": 0})")).data;
+            expectEquals (devices.size(), 3);
+
+            auto params = api.execute ("get_parameters", json (R"({"track": 0, "device": 1})"));
+            expect (params.ok, params.error);
+            expect ((int) params.data["total"] > 0);
+            auto firstParam = params.data["parameters"][0]["name"].toString();
+
+            auto set = api.execute ("set_parameter", juce::JSON::parse (R"({"track": 0, "device": 1, "value": 0.25, "parameter": )"
+                                                                         + juce::JSON::toString (firstParam) + "}"));
+            expect (set.ok, set.error);
+            expectWithinAbsoluteError ((double) set.data["value"], 0.25, 0.01);
+
+            expect (api.execute ("move_device", json (R"({"track": 0, "device": 2, "to": 1})")).ok);
+            devices = api.execute ("get_devices", json (R"({"track": 0})")).data;
+            expect (devices[1]["name"].toString() != reverb.data["name"].toString());
+
+            expect (api.execute ("set_device_enabled", json (R"({"track": 0, "device": 1, "enabled": false})")).ok);
+            expect (! (bool) api.execute ("get_devices", json (R"({"track": 0})")).data[1]["enabled"]);
+
+            expect (api.execute ("remove_device", json (R"({"track": 0, "device": 2})")).ok);
+            expectEquals (api.execute ("get_devices", json (R"({"track": 0})")).data.size(), 2);
+            expect (api.execute ("undo").ok);
+            expectEquals (api.execute ("get_devices", json (R"({"track": 0})")).data.size(), 3);
+        }
+
         beginTest ("JSON bridge entry point");
         {
             auto out = juce::JSON::parse (api.executeJson (R"({"name": "set_tempo", "arguments": {"bpm": 92}})"));

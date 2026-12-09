@@ -1,5 +1,7 @@
 #include "core/CommandApi.h"
 #include "ui/MainComponent.h"
+#include "ui/PluginWindow.h"
+#include "ui/Appearance.h"
 
 namespace loopwright
 {
@@ -8,11 +10,18 @@ class LoopwrightApplication : public juce::JUCEApplication
 public:
     const juce::String getApplicationName() override       { return "Loopwright"; }
     const juce::String getApplicationVersion() override    { return "0.1.0"; }
-    bool moreThanOneInstanceAllowed() override             { return false; }
+    // Plugin scanning launches a copy of the app as a child process, so this must be true.
+    bool moreThanOneInstanceAllowed() override             { return true; }
 
     void initialise (const juce::String& commandLine) override
     {
-        engine = std::make_unique<te::Engine> ("Loopwright");
+        // When launched as the plugin-scanner child process, do only that.
+        if (te::PluginManager::startChildProcessPluginScan (commandLine))
+            return;
+
+        engine = std::make_unique<te::Engine> ("Loopwright", std::make_unique<AppUIBehaviour>(), nullptr);
+        engine->getPluginManager().setUsesSeparateProcessForScanning (true);
+        Appearance::get().load (&engine->getPropertyStorage().getPropertiesFile());
         session = std::make_unique<Session> (*engine);
         api = std::make_unique<CommandApi> (*session);
         window = std::make_unique<MainWindow> (*api);
@@ -78,6 +87,9 @@ private:
             {"pitch": 55, "start": 8, "length": 4}, {"pitch": 60, "start": 8, "length": 4}, {"pitch": 64, "start": 8, "length": 4},
             {"pitch": 55, "start": 12, "length": 4}, {"pitch": 59, "start": 12, "length": 4}, {"pitch": 62, "start": 12, "length": 4}]})");
 
+        run ("load_plugin", R"({"track": 1, "plugin": "Four Osc Synth"})");
+        run ("load_plugin", R"({"track": 2, "plugin": "Four Osc Synth"})");
+        run ("load_plugin", R"({"track": 2, "plugin": "Reverb"})");
         run ("set_loop", R"({"start_beats": 0, "length_beats": 16})");
         run ("set_position", R"({"beats": 6})");
     }

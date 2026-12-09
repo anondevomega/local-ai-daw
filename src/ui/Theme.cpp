@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "Appearance.h"
 
 namespace loopwright
 {
@@ -12,7 +13,13 @@ juce::Colour Palette::trackColour (int index)
 
 Theme::Theme()
 {
+    refresh();
+}
+
+void Theme::refresh()
+{
     using namespace Palette;
+    auto accent = Appearance::accent();
     auto scheme = LookAndFeel_V4::ColourScheme (background, panel, panelRaised, outline, text, panelRaised,
                                                 text, accent, text);
     setColourScheme (scheme);

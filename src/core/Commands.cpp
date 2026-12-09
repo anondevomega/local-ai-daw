@@ -1,7 +1,7 @@
 // The built-in command set. Each command is a tool an AI agent can call, and the
 // UI calls the same ones, so behaviour never drifts between the two.
 
-#include "CommandApi.h"
+#include "CommandHelpers.h"
 
 namespace loopwright
 {
@@ -9,31 +9,12 @@ namespace
 {
 using P = Schema::Property;
 
-juce::var obj (std::initializer_list<std::pair<const char*, juce::var>> items)
-{
-    auto* o = new juce::DynamicObject();
-    for (auto& [k, v] : items)
-        o->setProperty (k, v);
-    return juce::var (o);
-}
-
-juce::var range (double lo, double hi)  { return obj ({ { "minimum", lo }, { "maximum", hi } }); }
+using namespace detail;
 
 const P trackArg { "track", "integer", "Track index, 0 = first track (see get_song_state)", true };
 const P clipArg  { "clip", "integer", "Clip index on the track, ordered by start time", true };
 
 std::vector<te::Clip*> sortedClips (te::AudioTrack& t)  { return Session::getClipsInOrder (t); }
-
-te::AudioTrack* trackFrom (Session& s, const Args& a, juce::String& error)
-{
-    auto index = a.integer ("track", -1);
-
-    if (auto* t = s.getTrack (index))
-        return t;
-
-    error = "No track at index " + juce::String (index) + " (the song has " + juce::String (s.getTracks().size()) + " tracks)";
-    return nullptr;
-}
 
 te::Clip* clipFrom (te::AudioTrack& t, const Args& a, juce::String& error)
 {
@@ -108,8 +89,6 @@ juce::var songState (Session& s)
                                    { "end_beats", s.secondsToBeats (loop.getEnd().inSeconds()) } }) },
                   { "tracks", tracks } });
 }
-
-#define FAIL_IF_NULL(ptr) if ((ptr) == nullptr) return CommandResult::failure (error);
 
 } // namespace
 

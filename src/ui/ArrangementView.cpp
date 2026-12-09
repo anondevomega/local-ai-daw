@@ -1,4 +1,6 @@
 #include "ArrangementView.h"
+#include "BrowserPanel.h"
+#include "Appearance.h"
 
 namespace loopwright
 {
@@ -39,7 +41,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (Palette::panel);
+        g.fillAll (Appearance::panel());
         auto viewX = owner.viewport.getViewPositionX();
         auto origin = headerWidth - viewX;
         auto& s = owner.session();
@@ -52,7 +54,7 @@ public:
         {
             auto x1 = origin + (int) (s.secondsToBeats (loop.getStart().inSeconds()) * owner.pixelsPerBeat);
             auto x2 = origin + (int) (s.secondsToBeats (loop.getEnd().inSeconds()) * owner.pixelsPerBeat);
-            g.setColour (Palette::accent.withAlpha (tc.looping.get() ? 0.35f : 0.12f));
+            g.setColour (Appearance::accent().withAlpha (tc.looping.get() ? 0.35f : 0.12f));
             g.fillRect (juce::Rectangle<int> (x1, 0, x2 - x1, 6));
         }
 
@@ -86,8 +88,6 @@ public:
             g.fillPath (tri);
         }
 
-        g.setColour (Palette::panel);
-        g.fillRect (0, 0, headerWidth, getHeight());
         g.setColour (Palette::textDim);
         g.drawText ("Arrangement", 10, 0, headerWidth - 10, getHeight(), juce::Justification::centredLeft, false);
         g.setColour (Palette::outline);
@@ -111,9 +111,33 @@ private:
 };
 
 //==============================================================================
-class ArrangementView::Lanes : public juce::Component
+class ArrangementView::Lanes : public juce::Component,
+                               public juce::DragAndDropTarget
 {
 public:
+    bool isInterestedInDragSource (const SourceDetails& d) override
+    {
+        return d.description.toString().startsWith (BrowserPanel::dragPrefix);
+    }
+
+    void itemDragMove (const SourceDetails& d) override
+    {
+        dropTrack = d.localPosition.y / laneHeight;
+        repaint();
+    }
+
+    void itemDragExit (const SourceDetails&) override   { dropTrack = -2; repaint(); }
+
+    void itemDropped (const SourceDetails& d) override
+    {
+        auto t = d.localPosition.y / laneHeight;
+        dropTrack = -2;
+        repaint();
+        if (owner.onPluginDropped)
+            owner.onPluginDropped (t < owner.session().getTracks().size() ? t : -1,
+                                   d.description.toString().fromFirstOccurrenceOf (BrowserPanel::dragPrefix, false, false));
+    }
+
     explicit Lanes (ArrangementView& o) : owner (o) { setWantsKeyboardFocus (false); }
 
     void paint (juce::Graphics& g) override
@@ -124,7 +148,11 @@ public:
         auto viewX = owner.viewport.getViewPositionX();
         auto ppb = owner.pixelsPerBeat;
 
-        g.fillAll (Palette::background);
+        g.fillAll (Appearance::lane());
+
+        // Everything that scrolls is drawn only right of the sticky track headers.
+        g.saveState();
+        g.reduceClipRegion (juce::Rectangle<int> (viewX + headerWidth, 0, getWidth(), getHeight()));
 
         for (int i = 0; i < tracks.size(); ++i)
         {
@@ -132,10 +160,13 @@ public:
             if (! lane.intersects (clip))
                 continue;
 
-            g.setColour (i == owner.selectedTrack ? Palette::panel : Palette::background);
-            g.fillRect (lane);
+            if (i == owner.selectedTrack)
+            {
+                g.setColour (Appearance::laneSelected());
+                g.fillRect (lane);
+            }
             drawBeatGrid (g, lane.withTrimmedLeft (headerWidth), ppb, headerWidth, s.getBeatsPerBar());
-            g.setColour (Palette::outline);
+            g.setColour (Palette::outline.withAlpha (0.6f));
             g.drawHorizontalLine (lane.getBottom() - 1, 0.0f, (float) getWidth());
 
             for (auto* c : Session::getClipsInOrder (*tracks.getUnchecked (i)))
@@ -154,16 +185,29 @@ public:
                         juce::Justification::centred, false);
         }
 
-        // Playhead
+        // Playhead with a soft glow
         auto px = owner.beatsToX (owner.playheadBeats());
-        g.setColour (Palette::text.withAlpha (0.85f));
+        for (int i = 3; i >= 1; --i)
+        {
+            g.setColour (Appearance::accent().withAlpha (0.07f * (float) (4 - i)));
+            g.fillRect (px - i * 2, 0, i * 4 + 1, getHeight());
+        }
+        g.setColour (Appearance::accent().brighter (0.5f));
         g.drawVerticalLine (px, 0.0f, (float) getHeight());
+        g.restoreState();
 
         // Sticky headers, drawn last so clips scroll under them.
         for (int i = 0; i < tracks.size(); ++i)
             drawHeader (g, *tracks.getUnchecked (i), i, viewX);
 
-        g.setColour (Palette::panel);
+        if (dropTrack >= 0)
+        {
+            g.setColour (Appearance::accent());
+            g.drawRect (juce::Rectangle<int> (viewX, juce::jmin (dropTrack, tracks.size()) * laneHeight,
+                                              owner.viewport.getViewWidth(), laneHeight), 2);
+        }
+
+        g.setColour (Appearance::panel());
         g.fillRect (viewX, tracks.size() * laneHeight, headerWidth, getHeight());
         g.setColour (Palette::outline);
         g.drawVerticalLine (viewX + headerWidth - 1, 0.0f, (float) getHeight());
@@ -302,6 +346,7 @@ public:
 
 private:
     ArrangementView& owner;
+    int dropTrack = -2;
 
     struct Drag
     {
@@ -348,10 +393,22 @@ private:
         auto colour = Palette::trackColour (trackIndex);
         auto selected = owner.selectedClip == c.itemID;
 
-        g.setColour (colour.withAlpha (beingDragged ? 0.5f : 0.28f));
-        g.fillRoundedRectangle (r.toFloat(), 3.0f);
-        g.setColour (colour);
-        g.fillRoundedRectangle (r.removeFromTop (16).toFloat(), 3.0f);
+        if (selected)
+        {
+            for (int i = 3; i >= 1; --i)
+            {
+                g.setColour (colour.withAlpha (0.10f));
+                g.fillRoundedRectangle (r.expanded (i * 2).toFloat(), 6.0f);
+            }
+        }
+
+        auto body = r.toFloat();
+        g.setGradientFill (juce::ColourGradient (colour.withAlpha (beingDragged ? 0.6f : 0.42f), 0.0f, body.getY(),
+                                                 colour.withAlpha (beingDragged ? 0.35f : 0.18f), 0.0f, body.getBottom(), false));
+        g.fillRoundedRectangle (body, 4.0f);
+        g.setGradientFill (juce::ColourGradient (colour.brighter (0.15f), 0.0f, body.getY(),
+                                                 colour.darker (0.2f), 0.0f, body.getY() + 16.0f, false));
+        g.fillRoundedRectangle (r.removeFromTop (16).toFloat(), 4.0f);
         g.setColour (Palette::background);
         g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
         g.drawText (c.getName(), juce::Rectangle<int> (x + 4, laneY + 3, w - 8, 16), juce::Justification::centredLeft, true);
@@ -393,9 +450,11 @@ private:
     void drawHeader (juce::Graphics& g, te::AudioTrack& t, int index, int viewX)
     {
         auto r = juce::Rectangle<int> (viewX, index * laneHeight, headerWidth, laneHeight);
-        g.setColour (index == owner.selectedTrack ? Palette::panelRaised : Palette::panel);
+        g.setColour (index == owner.selectedTrack ? Palette::panelRaised.withAlpha (juce::jmax (0.85f, Appearance::get().getPanelOpacity()))
+                                                  : Appearance::panel());
         g.fillRect (r);
-        g.setColour (Palette::trackColour (index));
+        g.setGradientFill (juce::ColourGradient (Palette::trackColour (index), 0.0f, (float) r.getY(),
+                                                 Palette::trackColour (index).withAlpha (0.45f), 0.0f, (float) r.getBottom(), false));
         g.fillRect (r.withWidth (5));
         g.setColour (Palette::outline);
         g.drawHorizontalLine (r.getBottom() - 1, (float) r.getX(), (float) r.getRight());
@@ -409,7 +468,12 @@ private:
         g.setColour (Palette::textDim);
         g.setFont (juce::FontOptions (11.0f));
         auto* vol = t.getVolumePlugin();
-        auto info = juce::String (Session::getKind (t) == TrackKind::midi ? "MIDI" : "Audio")
+        juce::String instrumentName;
+        for (auto* d : Session::getDevices (t))
+            if (d->isSynth())
+                instrumentName = d->getName();
+        auto info = (instrumentName.isNotEmpty() ? instrumentName
+                                                 : juce::String (Session::getKind (t) == TrackKind::midi ? "MIDI, no instrument" : "Audio"))
                   + "   " + (vol != nullptr ? juce::Decibels::toString (vol->getVolumeDb(), 1) : juce::String());
         g.drawText (info, local ({ 14, 28, headerWidth - 24, 14 }), juce::Justification::centredLeft, true);
 
@@ -615,9 +679,8 @@ bool ArrangementView::keyPressed (const juce::KeyPress& key)
     return false;
 }
 
-void ArrangementView::paint (juce::Graphics& g)
+void ArrangementView::paint (juce::Graphics&)
 {
-    g.fillAll (Palette::background);
 }
 
 void ArrangementView::resized()

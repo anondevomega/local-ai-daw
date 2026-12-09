@@ -123,6 +123,54 @@ std::vector<te::Clip*> Session::getClipsInOrder (te::ClipTrack& t)
     return clips;
 }
 
+juce::Array<te::Plugin*> Session::getDevices (te::AudioTrack& t)
+{
+    juce::Array<te::Plugin*> devices;
+
+    for (auto* p : t.pluginList.getPlugins())
+        if (dynamic_cast<te::VolumeAndPanPlugin*> (p) == nullptr && dynamic_cast<te::LevelMeterPlugin*> (p) == nullptr)
+            devices.add (p);
+
+    return devices;
+}
+
+int Session::getInsertIndex (te::AudioTrack& t, bool instrument)
+{
+    if (instrument)
+        return 0;
+
+    auto& list = t.pluginList;
+    for (int i = 0; i < list.size(); ++i)
+        if (dynamic_cast<te::VolumeAndPanPlugin*> (list[i]) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (list[i]) != nullptr)
+            return i;
+
+    return list.size();
+}
+
+void Session::setLiveMidiTrack (te::AudioTrack* track)
+{
+    for (auto& midiIn : engine.getDeviceManager().getMidiInDevices())
+    {
+        midiIn->setMonitorMode (te::InputDevice::MonitorMode::automatic);
+        midiIn->setEnabled (true);
+    }
+
+    for (auto* instance : edit->getAllInputDevices())
+    {
+        if (instance->getInputDevice().getDeviceType() != te::InputDevice::physicalMidiDevice)
+            continue;
+
+        for (auto target : instance->getTargets())
+            if (track == nullptr || target != track->itemID)
+                [[maybe_unused]] auto r = instance->removeTarget (target, nullptr);
+
+        if (track != nullptr && ! instance->getTargets().contains (track->itemID))
+            [[maybe_unused]] auto r = instance->setTarget (track->itemID, false, nullptr, 0);
+    }
+
+    edit->restartPlayback();
+}
+
 //==============================================================================
 double Session::beatsToSeconds (double beats) const
 {

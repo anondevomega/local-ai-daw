@@ -39,6 +39,16 @@ public:
     static std::vector<te::Clip*> getClipsInOrder (te::ClipTrack&);
     static juce::String kindToString (TrackKind k)  { return k == TrackKind::midi ? "midi" : "audio"; }
 
+    /** A track's instruments and effects, in signal order, without the built-in
+        volume and meter stages every track has. "Device" indexes in the API use this list. */
+    static juce::Array<te::Plugin*> getDevices (te::AudioTrack&);
+    /** Where a new device goes: instruments at the start, effects before the volume stage. */
+    static int getInsertIndex (te::AudioTrack&, bool instrument);
+
+    /** Routes all MIDI inputs to this track with monitoring, so a keyboard plays its
+        instrument. Pass nullptr to disconnect. Like auto-arm in other DAWs. */
+    void setLiveMidiTrack (te::AudioTrack*);
+
     /** Seconds per beat helpers, using the song's tempo map. */
     double beatsToSeconds (double beats) const;
     double secondsToBeats (double seconds) const;

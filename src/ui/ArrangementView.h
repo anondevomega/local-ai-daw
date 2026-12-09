@@ -23,6 +23,10 @@ public:
     /** The selected track, or -1. The device panel follows this. */
     int getSelectedTrack() const noexcept   { return selectedTrack; }
     std::function<void()> onSelectionChanged;
+    void selectTrack (int);
+
+    /** A plugin dragged from the browser was dropped on a track (-1 = below the last track). */
+    std::function<void (int track, const juce::String& pluginId)> onPluginDropped;
 
     static constexpr int headerWidth = 190, laneHeight = 72, rulerHeight = 26;
 
@@ -49,7 +53,6 @@ private:
     void timerCallback() override;
 
     void updateContentSize();
-    void selectTrack (int);
     void setZoom (double newPixelsPerBeat, int anchorX);
     void showAddTrackMenu();
     void deleteSelectedClip();

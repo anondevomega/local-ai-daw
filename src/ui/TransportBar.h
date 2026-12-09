@@ -16,6 +16,8 @@ public:
 
     void resized() override;
     void paint (juce::Graphics&) override;
+    /** Re-applies colours that follow the accent. */
+    void refreshLook();
 
 private:
     CommandApi& api;

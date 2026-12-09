@@ -15,7 +15,6 @@ namespace Palette
     const juce::Colour gridBar      { 0xff3d434d };
     const juce::Colour text         { 0xffe6e8eb };
     const juce::Colour textDim      { 0xff8a919c };
-    const juce::Colour accent       { 0xff38c9b4 };
     const juce::Colour record       { 0xffe5534b };
     const juce::Colour mute         { 0xffd9a43a };
     const juce::Colour solo         { 0xff4f8fe6 };
@@ -28,6 +27,9 @@ class Theme : public juce::LookAndFeel_V4
 {
 public:
     Theme();
+
+    /** Re-applies colours that depend on the accent (call after the accent changes). */
+    void refresh();
 
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool highlighted, bool down) override;
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;

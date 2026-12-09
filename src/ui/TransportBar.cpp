@@ -1,4 +1,5 @@
 #include "TransportBar.h"
+#include "Appearance.h"
 
 namespace loopwright
 {
@@ -83,10 +84,18 @@ TransportBar::TransportBar (CommandApi& a) : api (a)
     addAndMakeVisible (positionLabel);
     positionLabel.setJustificationType (juce::Justification::centred);
     positionLabel.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 18.0f, juce::Font::bold));
-    positionLabel.setColour (juce::Label::backgroundColourId, Palette::background);
+    refreshLook();
 
     refresh();
     startTimerHz (30);
+}
+
+void TransportBar::refreshLook()
+{
+    positionLabel.setColour (juce::Label::backgroundColourId, Palette::background.withAlpha (0.85f));
+    positionLabel.setColour (juce::Label::textColourId, Appearance::accent().brighter (0.4f));
+    positionLabel.setColour (juce::Label::outlineColourId, Appearance::accent().withAlpha (0.35f));
+    repaint();
 }
 
 void TransportBar::run (const juce::String& name, const juce::var& args)
@@ -128,8 +137,8 @@ void TransportBar::timerCallback()
 
 void TransportBar::paint (juce::Graphics& g)
 {
-    g.fillAll (Palette::panel);
-    g.setColour (Palette::outline);
+    g.fillAll (Appearance::panel());
+    g.setColour (Appearance::accent().withAlpha (0.55f));
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 }
 

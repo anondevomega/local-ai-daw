@@ -1,19 +1,26 @@
 #include "MainComponent.h"
+#include "AppearanceDialog.h"
 
 namespace loopwright
 {
-static constexpr int browserWidth = 210, devicePanelHeight = 150, transportHeight = 50;
+static constexpr int browserWidth = 230, devicePanelHeight = 160, transportHeight = 50;
 
 MainComponent::MainComponent (CommandApi& a)
-    : api (a), transport (a), arrangement (a)
+    : api (a), transport (a), arrangement (a), browser (a.getCatalog()), devices (a)
 {
     setLookAndFeel (&theme);
     juce::LookAndFeel::setDefaultLookAndFeel (&theme);
 
     addAndMakeVisible (transport);
     addAndMakeVisible (arrangement);
+    addAndMakeVisible (browser);
+    addAndMakeVisible (devices);
     transport.onAudioSettings = [this] { showAudioSettings(); };
-    arrangement.onSelectionChanged = [this] { repaint(); };
+    arrangement.onSelectionChanged = [this] { selectionChanged(); };
+    arrangement.onPluginDropped = [this] (int track, const juce::String& id) { loadPlugin (id, track); };
+    browser.onLoad = [this] (const PluginEntry& e) { loadPlugin (e.id, -2); };
+    browser.onScanPlugins = [this] { showPluginScanner(); };
+    devices.onPluginDropped = [this] (const juce::String& id) { loadPlugin (id, -2); };
 
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (this);
@@ -22,12 +29,15 @@ MainComponent::MainComponent (CommandApi& a)
     addAndMakeVisible (*menuBar);
    #endif
 
+    Appearance::get().addChangeListener (this);
+
     setWantsKeyboardFocus (true);
     setSize (1280, 800);
 }
 
 MainComponent::~MainComponent()
 {
+    Appearance::get().removeChangeListener (this);
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (nullptr);
    #endif
@@ -38,58 +48,35 @@ MainComponent::~MainComponent()
 //==============================================================================
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (Palette::background);
+    if (backdropImage.isValid() && Appearance::get().hasBackdrop())
+        g.drawImageAt (backdropImage, 0, 0);
+    else
+        g.fillAll (Palette::background);
+}
 
-    auto r = getLocalBounds();
-    if (menuBar != nullptr)
-        r.removeFromTop (menuBar->getHeight());
-    r.removeFromTop (transportHeight);
+void MainComponent::rebuildBackdrop()
+{
+    backdropImage = Appearance::get().hasBackdrop() ? Appearance::get().render (getWidth(), getHeight()) : juce::Image();
+}
 
-    // Browser (filled in phase 2: plugins, presets, samples)
-    auto browser = r.removeFromLeft (browserWidth);
-    g.setColour (Palette::panel);
-    g.fillRect (browser);
-    g.setColour (Palette::outline);
-    g.drawVerticalLine (browser.getRight() - 1, (float) browser.getY(), (float) browser.getBottom());
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    theme.refresh();
+    transport.refreshLook();
+    rebuildBackdrop();
+    sendLookAndFeelChange();
+    repaint();
+}
 
-    auto b = browser.reduced (14, 12);
-    g.setColour (Palette::text);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText ("Browser", b.removeFromTop (20), juce::Justification::centredLeft);
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (12.0f));
-    for (auto* item : { "Instruments", "Audio effects", "MIDI effects", "Plugins", "Samples", "Clips" })
-        g.drawText (item, b.removeFromTop (22), juce::Justification::centredLeft);
-
-    b.removeFromTop (16);
-    g.setFont (juce::FontOptions (11.0f));
-    g.drawFittedText ("Plugin scanning and drag-and-drop arrive in phase 2.\n\n"
-                      "Space  play / stop\n"
-                      "Cmd+Shift+T  MIDI track\n"
-                      "Cmd+T  audio track\n"
-                      "Double-click lane  new clip\n"
-                      "Drag clip  move (Alt = 1/16)\n"
-                      "Cmd + / Cmd -  zoom",
-                      b.removeFromTop (160), juce::Justification::topLeft, 12);
-
-    // Device chain for the selected track
-    auto devices = r.removeFromBottom (devicePanelHeight);
-    g.setColour (Palette::panel);
-    g.fillRect (devices);
-    g.setColour (Palette::outline);
-    g.drawHorizontalLine (devices.getY(), (float) devices.getX(), (float) devices.getRight());
-
-    auto d = devices.reduced (14, 12);
-    auto* track = api.getSession().getTrack (arrangement.getSelectedTrack());
-    g.setColour (Palette::text);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText (track != nullptr ? track->getName() + "  -  device chain" : juce::String ("Device chain"),
-                d.removeFromTop (20), juce::Justification::centredLeft);
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (12.0f));
-    g.drawText (track != nullptr ? "Instruments and effects (VST3 and AU) load here in phase 2."
-                                 : "Select a track to see its instruments and effects.",
-                d.removeFromTop (24), juce::Justification::centredLeft);
+void MainComponent::showAppearance()
+{
+    juce::DialogWindow::LaunchOptions o;
+    o.dialogTitle = "Appearance";
+    o.dialogBackgroundColour = Palette::panel;
+    o.content.setOwned (new AppearanceDialog());
+    o.useNativeTitleBar = true;
+    o.resizable = false;
+    o.launchAsync();
 }
 
 void MainComponent::resized()
@@ -98,9 +85,10 @@ void MainComponent::resized()
     if (menuBar != nullptr)
         menuBar->setBounds (r.removeFromTop (24));
     transport.setBounds (r.removeFromTop (transportHeight));
-    r.removeFromLeft (browserWidth);
-    r.removeFromBottom (devicePanelHeight);
+    browser.setBounds (r.removeFromLeft (browserWidth));
+    devices.setBounds (r.removeFromBottom (devicePanelHeight));
     arrangement.setBounds (r);
+    rebuildBackdrop();
 }
 
 //==============================================================================
@@ -161,7 +149,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addItem ("Audio Track", [this] { addTrack ("audio"); });
             break;
         case 3:
+            m.addItem ("Appearance...", [this] { showAppearance(); });
             m.addItem ("Audio and MIDI Settings...", [this] { showAudioSettings(); });
+            m.addItem ("Scan Plugins...", [this] { showPluginScanner(); });
             break;
         default:
             break;
@@ -171,6 +161,126 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 }
 
 //==============================================================================
+void MainComponent::selectionChanged()
+{
+    auto index = arrangement.getSelectedTrack();
+    devices.setTrack (index);
+
+    // Like auto-arm: your MIDI keyboard plays the selected MIDI track's instrument.
+    auto* track = api.getSession().getTrack (index);
+    api.getSession().setLiveMidiTrack (track != nullptr && Session::getKind (*track) == TrackKind::midi ? track : nullptr);
+}
+
+void MainComponent::loadPlugin (const juce::String& pluginId, int track)
+{
+    auto entry = api.getCatalog().find (pluginId);
+    if (! entry.has_value())
+        return;
+
+    auto& session = api.getSession();
+    if (track == -2)
+        track = arrangement.getSelectedTrack();
+
+    auto* target = session.getTrack (track);
+    auto needsNewTrack = target == nullptr || (entry->instrument && Session::getKind (*target) != TrackKind::midi);
+
+    if (needsNewTrack)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("kind", entry->instrument ? "midi" : "audio");
+        o->setProperty ("name", entry->name);
+        auto created = api.execute ("create_track", juce::var (o));
+        if (! created.ok)
+            return;
+        track = (int) created.data["index"];
+    }
+
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("track", track);
+    o->setProperty ("plugin", entry->id);
+    auto r = api.execute ("load_plugin", juce::var (o));
+
+    arrangement.selectTrack (track);
+    selectionChanged();
+
+    if (! r.ok)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not load plugin", r.error);
+        return;
+    }
+
+    // Open instrument editors straight away, like dropping a synth in most DAWs.
+    if (entry->instrument)
+    {
+        auto* d = new juce::DynamicObject();
+        d->setProperty ("track", track);
+        d->setProperty ("device", (int) r.data["index"]);
+        api.execute ("open_device_window", juce::var (d));
+    }
+}
+
+void MainComponent::showPluginScanner()
+{
+    auto& engine = api.getSession().getEngine();
+    auto& pm = engine.getPluginManager();
+    auto deadMansPedal = engine.getPropertyStorage().getAppPrefsFolder().getChildFile ("plugin-scan-in-progress.txt");
+
+    struct ScannerContent : public juce::Component
+    {
+        ScannerContent (te::PluginManager& p, const juce::File& pedal, juce::PropertiesFile* props)
+            : list (p.pluginFormatManager, p.knownPluginList, pedal, props, true)
+        {
+            addAndMakeVisible (intro);
+            intro.setText ("Scan once to add your plugins to the browser. Each plugin is tested in a separate "
+                           "process, so one that crashes is skipped instead of taking Loopwright down.",
+                           juce::dontSendNotification);
+            intro.setColour (juce::Label::textColourId, Palette::textDim);
+
+            for (auto* format : p.pluginFormatManager.getFormats())
+            {
+                if (! format->canScanForPlugins())
+                    continue;
+                auto* b = buttons.add (new juce::TextButton ("Scan " + (format->getName() == "AudioUnit" ? juce::String ("Audio Units")
+                                                                                                         : format->getName())));
+                b->onClick = [this, format] { list.scanFor (*format); };
+                addAndMakeVisible (b);
+            }
+
+            addAndMakeVisible (list);
+            list.setOptionsButtonText ("More options");
+            setSize (760, 560);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (12);
+            intro.setBounds (r.removeFromTop (40));
+            auto row = r.removeFromTop (30);
+            for (auto* b : buttons)
+            {
+                b->setBounds (row.removeFromLeft (150));
+                row.removeFromLeft (8);
+            }
+            r.removeFromTop (10);
+            list.setBounds (r);
+        }
+
+        juce::Label intro;
+        juce::OwnedArray<juce::TextButton> buttons;
+        juce::PluginListComponent list;
+    };
+
+    pm.setUsesSeparateProcessForScanning (true);
+
+    juce::DialogWindow::LaunchOptions o;
+    o.dialogTitle = "Scan Plugins";
+    o.dialogBackgroundColour = Palette::panel;
+    o.content.setOwned (new ScannerContent (pm, deadMansPedal, &engine.getPropertyStorage().getPropertiesFile()));
+    o.resizable = true;
+    o.useNativeTitleBar = true;
+    o.launchAsync();
+}
+
 void MainComponent::showAudioSettings()
 {
     auto& dm = api.getSession().getEngine().getDeviceManager().deviceManager;

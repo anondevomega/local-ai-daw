@@ -82,9 +82,10 @@ juce::var Schema::array (const juce::var& itemSchema)
 }
 
 //==============================================================================
-CommandApi::CommandApi (Session& s) : session (s)
+CommandApi::CommandApi (Session& s) : session (s), catalog (s.getEngine())
 {
     registerCoreCommands (*this);
+    registerDeviceCommands (*this);
 }
 
 void CommandApi::add (CommandSpec spec)

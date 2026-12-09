@@ -4,11 +4,12 @@ A local macOS DAW with an Ableton-style workflow, built to host your VST3 and Au
 plugins and to be driven end to end by an AI agent: Claude Desktop, Claude Cowork, or a
 local model through Ollama or LM Studio.
 
-![Arrangement view, phase 1](docs/phase1-arrangement.png)
+![Synthwave backdrop](docs/phase2-synthwave.png)
+![Aurora backdrop](docs/phase2-aurora.png)
 
 ## Status
 
-Phase 1 of 5 (Foundation). See the [architecture plan and roadmap](docs/ARCHITECTURE.md).
+Phase 2 of 5 in progress (plugins and looks done, piano roll next). See the [architecture plan and roadmap](docs/ARCHITECTURE.md).
 
 Works now:
 - Transport: play, stop (twice to return to start), record, loop, metronome, position display
@@ -18,7 +19,13 @@ Works now:
 - Create clips (double-click a MIDI lane), drag to move (Alt for 1/16 steps), delete
 - Undo and redo for everything, save and open songs (`.lwsong`)
 - Audio and MIDI device settings
-- A **command API** of 26 tools (`get_song_state`, `create_track`, `create_midi_clip`,
+- **Plugins:** scan your VST3 and Audio Units (each is tested in a separate process, so a bad
+  plugin can't crash the app), search them in the browser, double-click or drag to load onto a
+  track, open their own editor windows. Built-in synth, sampler and effects included.
+- **Device chain** panel per track; your MIDI keyboard plays the selected MIDI track.
+- **Appearance** (Options menu): backdrop scenes (Aurora, Synthwave, Midnight) or **your own
+  image**, adjustable dimming and panel see-through, six accent colours. Saved between runs.
+- A **command API** of 36 tools (`get_song_state`, `create_track`, `create_midi_clip`,
   `write_notes`, `set_tempo`, ...). The UI and, from phase 3, AI agents go through it.
 
 Next: plugin scanning and the device chain (phase 2), then the MCP server and local agent

@@ -1,0 +1,277 @@
+// Plugin and device-chain commands: find plugins, load them onto tracks, and read or
+// change their parameters. Devices are addressed by index in Session::getDevices order.
+
+#include "CommandHelpers.h"
+
+namespace loopwright
+{
+namespace
+{
+using namespace detail;
+using P = Schema::Property;
+
+const P trackArg  { "track", "integer", "Track index, 0 = first track", true };
+const P deviceArg { "device", "integer", "Device index on the track's chain, 0 = first (see get_devices)", true };
+
+te::Plugin* deviceFrom (te::AudioTrack& t, const Args& a, juce::String& error)
+{
+    auto devices = Session::getDevices (t);
+    auto index = a.integer ("device", -1);
+
+    if (juce::isPositiveAndBelow (index, devices.size()))
+        return devices.getUnchecked (index);
+
+    error = "No device at index " + juce::String (index) + " on track '" + t.getName() + "' (it has " + juce::String (devices.size()) + ")";
+    return nullptr;
+}
+
+juce::String formatOf (te::Plugin& p)
+{
+    if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&p))
+        return ext->isAU() ? "AudioUnit" : ext->isVST3() ? "VST3" : "External";
+    return "Built-in";
+}
+
+juce::var describeDevice (te::Plugin& p, int index)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+    auto o = obj ({ { "index", index },
+                    { "name", p.getName() },
+                    { "format", formatOf (p) },
+                    { "kind", p.isSynth() ? "instrument" : "effect" },
+                    { "enabled", p.isEnabled() },
+                    { "parameter_count", p.getNumAutomatableParameters() } });
+
+    if (ext != nullptr)
+    {
+        o.getDynamicObject()->setProperty ("vendor", ext->getVendor());
+        if (ext->getAudioPluginInstance() == nullptr)
+            o.getDynamicObject()->setProperty ("error", "Plugin failed to load: " + ext->getLoadError());
+    }
+
+    return o;
+}
+
+te::AutomatableParameter* parameterFrom (te::Plugin& p, const juce::var& which)
+{
+    auto params = p.getAutomatableParameters();
+
+    if (which.isInt() || which.isInt64() || which.isDouble())
+    {
+        auto i = (int) which;
+        return juce::isPositiveAndBelow (i, params.size()) ? params.getUnchecked (i) : nullptr;
+    }
+
+    auto wanted = which.toString().trim();
+    for (auto* ap : params)
+        if (ap->paramID == wanted || ap->getParameterName().equalsIgnoreCase (wanted))
+            return ap;
+
+    te::AutomatableParameter* match = nullptr;
+    for (auto* ap : params)
+        if (ap->getParameterName().containsIgnoreCase (wanted))
+        {
+            if (match != nullptr)
+                return nullptr;   // ambiguous
+            match = ap;
+        }
+
+    return match;
+}
+
+juce::var describeParameter (te::AutomatableParameter& ap, int index)
+{
+    return obj ({ { "index", index },
+                  { "id", ap.paramID },
+                  { "name", ap.getParameterName() },
+                  { "value", (double) ap.getCurrentNormalisedValue() },
+                  { "display", ap.getCurrentValueAsStringWithLabel() } });
+}
+
+} // namespace
+
+void registerDeviceCommands (CommandApi& api)
+{
+    auto* catalog = &api.getCatalog();
+
+    api.add ({ "list_plugins",
+               "Lists instruments and effects you can load: built-ins plus every scanned VST3 and Audio Unit. Filter by text and kind.",
+               Schema::object ({ P { "query", "string", "Text to match in name, vendor or category (optional)" },
+                                 P { "kind", "string", "instrument, effect or any (default any)",
+                                     false, obj ({ { "enum", juce::Array<juce::var> { "instrument", "effect", "any" } } }) },
+                                 P { "limit", "integer", "Max results, default 100", false, range (1, 1000) } }), false,
+               [catalog] (Session&, const Args& a)
+               {
+                   auto query = a.string ("query").trim();
+                   auto kind = a.string ("kind", "any");
+                   auto limit = a.integer ("limit", 100);
+                   juce::Array<juce::var> out;
+                   int total = 0;
+
+                   for (auto& e : catalog->getEntries())
+                   {
+                       if (kind == "instrument" && ! e.instrument) continue;
+                       if (kind == "effect" && e.instrument) continue;
+                       if (query.isNotEmpty() && ! (e.name.containsIgnoreCase (query) || e.vendor.containsIgnoreCase (query)
+                                                    || e.category.containsIgnoreCase (query)))
+                           continue;
+                       ++total;
+                       if (out.size() < limit)
+                           out.add (e.toVar());
+                   }
+
+                   return CommandResult::success (obj ({ { "plugins", out }, { "total", total } }));
+               } });
+
+    api.add ({ "load_plugin",
+               "Loads an instrument or effect onto a track. Instruments go first in the chain (replacing the current one, unless replace is false) and need a MIDI track; effects go after existing effects.",
+               Schema::object ({ trackArg,
+                                 P { "plugin", "string", "Plugin id from list_plugins, or its name", true },
+                                 P { "replace", "boolean", "For instruments: replace the existing instrument (default true)" } }), true,
+               [catalog] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+
+                   auto entry = catalog->find (a.string ("plugin"));
+                   if (! entry.has_value())
+                       return CommandResult::failure ("No single plugin matches '" + a.string ("plugin") + "'. Use list_plugins to find its id.");
+
+                   if (entry->instrument && Session::getKind (*t) != TrackKind::midi)
+                       return CommandResult::failure ("'" + entry->name + "' is an instrument; load it on a MIDI track");
+
+                   if (entry->instrument && a.boolean ("replace", true))
+                       for (auto* d : Session::getDevices (*t))
+                           if (d->isSynth())
+                               d->deleteFromParent();
+
+                   auto plugin = catalog->create (s.getEdit(), *entry);
+                   if (plugin == nullptr)
+                       return CommandResult::failure ("Could not create '" + entry->name + "'");
+
+                   t->pluginList.insertPlugin (plugin, Session::getInsertIndex (*t, entry->instrument), nullptr);
+
+                   if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin.get()))
+                       if (ext->getAudioPluginInstance() == nullptr)
+                           return CommandResult::failure ("'" + entry->name + "' failed to load: " + ext->getLoadError());
+
+                   auto devices = Session::getDevices (*t);
+                   return CommandResult::success (describeDevice (*plugin, devices.indexOf (plugin.get())));
+               } });
+
+    api.add ({ "get_devices", "Lists the instruments and effects on a track, in signal order.",
+               Schema::object ({ trackArg }), false,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   juce::Array<juce::var> out;
+                   int i = 0;
+                   for (auto* d : Session::getDevices (*t))
+                       out.add (describeDevice (*d, i++));
+                   return CommandResult::success (out);
+               } });
+
+    api.add ({ "remove_device", "Removes an instrument or effect from a track.",
+               Schema::object ({ trackArg, deviceArg }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   d->deleteFromParent();
+                   return CommandResult::success();
+               } });
+
+    api.add ({ "move_device", "Moves a device to a new position in the track's chain.",
+               Schema::object ({ trackArg, deviceArg, P { "to", "integer", "New device index", true } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   auto devices = Session::getDevices (*t);
+                   auto to = juce::jlimit (0, devices.size() - 1, a.integer ("to", 0));
+                   te::Plugin::Ptr keep (d);
+                   auto targetIndex = t->pluginList.indexOf (devices.getUnchecked (to));
+                   d->removeFromParent();
+                   t->pluginList.insertPlugin (keep, targetIndex, nullptr);
+                   return CommandResult::success();
+               } });
+
+    api.add ({ "set_device_enabled", "Turns a device on or off (bypass).",
+               Schema::object ({ trackArg, deviceArg, P { "enabled", "boolean", "true = on", true } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   d->setEnabled (a.boolean ("enabled", true));
+                   return CommandResult::success();
+               } });
+
+    api.add ({ "get_parameters", "Lists a device's parameters with normalised values (0 to 1) and readable values.",
+               Schema::object ({ trackArg, deviceArg,
+                                 P { "query", "string", "Only parameters whose name contains this (optional)" },
+                                 P { "limit", "integer", "Max results, default 200", false, range (1, 5000) } }), false,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   auto query = a.string ("query").trim();
+                   auto limit = a.integer ("limit", 200);
+                   juce::Array<juce::var> out;
+                   int i = 0;
+                   for (auto* ap : d->getAutomatableParameters())
+                   {
+                       if ((query.isEmpty() || ap->getParameterName().containsIgnoreCase (query)) && out.size() < limit)
+                           out.add (describeParameter (*ap, i));
+                       ++i;
+                   }
+                   return CommandResult::success (obj ({ { "parameters", out }, { "total", i } }));
+               } });
+
+    api.add ({ "set_parameter", "Sets a device parameter. Value is normalised from 0 to 1; get_parameters shows the readable result.",
+               Schema::object ({ trackArg, deviceArg,
+                                 P { "parameter", "string", "Parameter index, id or name", true },
+                                 P { "value", "number", "0 to 1", true, range (0, 1) } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   auto* ap = parameterFrom (*d, a.get ("parameter"));
+                   if (ap == nullptr)
+                       return CommandResult::failure ("No single parameter matches '" + a.get ("parameter").toString() + "'. Use get_parameters.");
+                   ap->setNormalisedParameter ((float) juce::jlimit (0.0, 1.0, a.number ("value", 0)), juce::sendNotification);
+                   return CommandResult::success (describeParameter (*ap, d->getAutomatableParameters().indexOf (ap)));
+               } });
+
+    api.add ({ "open_device_window", "Opens a device's own editor window on screen.",
+               Schema::object ({ trackArg, deviceArg }), false,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   d->showWindowExplicitly();
+                   return CommandResult::success();
+               } });
+}
+
+} // namespace loopwright

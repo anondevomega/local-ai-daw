@@ -3,13 +3,18 @@
 #include "core/CommandApi.h"
 #include "ArrangementView.h"
 #include "TransportBar.h"
+#include "BrowserPanel.h"
+#include "DevicePanel.h"
+#include "Appearance.h"
 
 namespace loopwright
 {
 /** The single main window: transport on top, browser left, arrangement centre,
     device chain along the bottom. */
 class MainComponent : public juce::Component,
-                      public juce::MenuBarModel
+                      public juce::MenuBarModel,
+                      public juce::DragAndDropContainer,
+                      private juce::ChangeListener
 {
 public:
     explicit MainComponent (CommandApi&);
@@ -32,15 +37,28 @@ private:
     Theme theme;
     TransportBar transport;
     ArrangementView arrangement;
+    BrowserPanel browser;
+    DevicePanel devices;
     std::unique_ptr<juce::MenuBarComponent> menuBar;
     std::unique_ptr<juce::FileChooser> chooser;
 
+    juce::Image backdropImage;
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void rebuildBackdrop();
+    void showAppearance();
     void showAudioSettings();
     void newSong();
     void openSong();
     void saveSong (bool saveAs);
     void togglePlay();
     void addTrack (const char* kind);
+    void showPluginScanner();
+    void selectionChanged();
+
+    /** Loads a plugin onto a track. track -2 = the selected track, -1 = a new track.
+        Instruments without a suitable track get a new MIDI track named after them. */
+    void loadPlugin (const juce::String& pluginId, int track);
 };
 
 } // namespace loopwright

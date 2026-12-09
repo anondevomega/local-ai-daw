@@ -39,7 +39,9 @@ set(LOOPWRIGHT_LIBS
 set(LOOPWRIGHT_CORE_SOURCES
     src/core/Session.cpp
     src/core/CommandApi.cpp
-    src/core/Commands.cpp)
+    src/core/Commands.cpp
+    src/core/DeviceCommands.cpp
+    src/core/PluginCatalog.cpp)
 
 function(loopwright_configure target)
     target_include_directories(${target} PRIVATE src)
@@ -74,7 +76,12 @@ if(LOOPWRIGHT_BUILD_APP)
         src/ui/Theme.cpp
         src/ui/MainComponent.cpp
         src/ui/TransportBar.cpp
-        src/ui/ArrangementView.cpp)
+        src/ui/Appearance.cpp
+        src/ui/AppearanceDialog.cpp
+        src/ui/ArrangementView.cpp
+        src/ui/BrowserPanel.cpp
+        src/ui/DevicePanel.cpp
+        src/ui/PluginWindow.cpp)
 
     loopwright_configure(Loopwright)
     target_link_libraries(Loopwright PRIVATE juce::juce_recommended_warning_flags)
