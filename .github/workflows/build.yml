@@ -46,7 +46,7 @@ jobs:
       - name: Package
         run: |
           cd build/Loopwright_artefacts/Release
-          codesign --force --deep --sign - Loopwright.app   # ad-hoc signature so Apple Silicon will run it
+          ../../../scripts/finish-app.sh Loopwright.app   # privacy strings + ad-hoc signature so Apple Silicon will run it
           ditto -c -k --keepParent Loopwright.app Loopwright-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:

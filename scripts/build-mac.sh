@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 cmake -S . -B build -G Xcode
 cmake --build build --config Release --target Loopwright LoopwrightTests -- -quiet
 ./build/LoopwrightTests_artefacts/Release/LoopwrightTests
+./scripts/finish-app.sh build/Loopwright_artefacts/Release/Loopwright.app
 echo
 echo "Built: build/Loopwright_artefacts/Release/Loopwright.app"
 echo "Run it: open build/Loopwright_artefacts/Release/Loopwright.app"
