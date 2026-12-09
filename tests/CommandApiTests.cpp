@@ -178,6 +178,48 @@ public:
             expectEquals (api.execute ("get_devices", json (R"({"track": 0})")).data.size(), 3);
         }
 
+        beginTest ("Edit and delete notes");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi"})"));
+            api.execute ("create_midi_clip", json (R"({"track": 0, "start_beats": 0, "length_beats": 4})"));
+            api.execute ("write_notes", json (R"({"track": 0, "clip": 0, "notes": [
+                {"pitch": 60, "start": 0, "length": 1}, {"pitch": 64, "start": 1, "length": 1}, {"pitch": 67, "start": 2, "length": 1}]})"));
+
+            auto notes = api.execute ("get_notes", json (R"({"track": 0, "clip": 0})")).data;
+            expectEquals ((int) notes[1]["index"], 1);
+
+            // Move the second note up an octave and make it longer; shift the third later (re-sorts the list)
+            auto e = api.execute ("edit_notes", json (R"({"track": 0, "clip": 0, "edits": [
+                {"index": 1, "pitch": 76, "length": 2}, {"index": 0, "start": 3}]})"));
+            expect (e.ok, e.error);
+            expectEquals ((int) e.data["edited"], 2);
+
+            notes = api.execute ("get_notes", json (R"({"track": 0, "clip": 0})")).data;
+            expectEquals (notes.size(), 3);
+            bool foundMoved = false, foundLong = false;
+            for (auto& n : *notes.getArray())
+            {
+                if ((int) n["pitch"] == 60 && std::abs ((double) n["start"] - 3.0) < 0.001) foundMoved = true;
+                if ((int) n["pitch"] == 76 && std::abs ((double) n["length"] - 2.0) < 0.001) foundLong = true;
+            }
+            expect (foundMoved && foundLong);
+
+            expect (! api.execute ("edit_notes", json (R"({"track": 0, "clip": 0, "edits": [{"index": 9, "pitch": 1}]})")).ok);
+            expect (! api.execute ("edit_notes", json (R"({"track": 0, "clip": 0, "edits": [{"index": 0, "pitch": 300}]})")).ok);
+
+            // One undo step reverts both edits
+            expect (api.execute ("undo").ok);
+            notes = api.execute ("get_notes", json (R"({"track": 0, "clip": 0})")).data;
+            expectEquals ((int) notes[0]["pitch"], 60);
+            expectWithinAbsoluteError ((double) notes[0]["start"], 0.0, 0.001);
+
+            auto d = api.execute ("delete_notes", json (R"({"track": 0, "clip": 0, "indexes": [0, 2]})"));
+            expect (d.ok, d.error);
+            expectEquals ((int) d.data["note_count"], 1);
+            expect (! api.execute ("delete_notes", json (R"({"track": 0, "clip": 0, "indexes": [5]})")).ok);
+        }
+
         beginTest ("JSON bridge entry point");
         {
             auto out = juce::JSON::parse (api.executeJson (R"({"name": "set_tempo", "arguments": {"bpm": 92}})"));

@@ -68,7 +68,8 @@ if(LOOPWRIGHT_BUILD_APP)
         MICROPHONE_PERMISSION_TEXT "Loopwright records audio from your inputs."
         PLUGINHOST_AU TRUE
         NEEDS_CURL FALSE
-        NEEDS_WEB_BROWSER FALSE)
+        NEEDS_WEB_BROWSER FALSE
+        PLIST_TO_MERGE "<key>NSRemovableVolumesUsageDescription</key><string>Loopwright scans plugin folders you choose, including ones on removable drives.</string>\n<key>NSNetworkVolumesUsageDescription</key><string>Loopwright scans plugin folders you choose, including ones on network drives.</string>\n<key>NSDesktopFolderUsageDescription</key><string>Loopwright opens songs, samples and plugins you choose from your Desktop.</string>\n<key>NSDocumentsFolderUsageDescription</key><string>Loopwright saves and opens your songs in your Documents folder.</string>\n<key>NSDownloadsFolderUsageDescription</key><string>Loopwright opens songs, samples and plugins you choose from your Downloads folder.</string>")
 
     target_sources(Loopwright PRIVATE
         ${LOOPWRIGHT_CORE_SOURCES}
@@ -79,8 +80,10 @@ if(LOOPWRIGHT_BUILD_APP)
         src/ui/Appearance.cpp
         src/ui/AppearanceDialog.cpp
         src/ui/ArrangementView.cpp
+        src/ui/BottomPanel.cpp
         src/ui/BrowserPanel.cpp
         src/ui/DevicePanel.cpp
+        src/ui/PianoRoll.cpp
         src/ui/PluginWindow.cpp)
 
     loopwright_configure(Loopwright)

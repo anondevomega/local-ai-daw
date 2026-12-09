@@ -39,6 +39,10 @@ public:
     static std::vector<te::Clip*> getClipsInOrder (te::ClipTrack&);
     static juce::String kindToString (TrackKind k)  { return k == TrackKind::midi ? "midi" : "audio"; }
 
+    struct ClipLocation { int track = -1, clip = -1; te::Clip* ptr = nullptr; };
+    /** Finds a clip anywhere in the song by id; track and clip are the command API indexes. */
+    ClipLocation findClip (te::EditItemID) const;
+
     /** A track's instruments and effects, in signal order, without the built-in
         volume and meter stages every track has. "Device" indexes in the API use this list. */
     static juce::Array<te::Plugin*> getDevices (te::AudioTrack&);

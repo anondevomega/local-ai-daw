@@ -6,7 +6,7 @@ namespace loopwright
 static constexpr int browserWidth = 230, devicePanelHeight = 160, transportHeight = 50;
 
 MainComponent::MainComponent (CommandApi& a)
-    : api (a), transport (a), arrangement (a), browser (a.getCatalog()), devices (a)
+    : api (a), transport (a), arrangement (a), browser (a.getCatalog()), bottom (a)
 {
     setLookAndFeel (&theme);
     juce::LookAndFeel::setDefaultLookAndFeel (&theme);
@@ -14,13 +14,15 @@ MainComponent::MainComponent (CommandApi& a)
     addAndMakeVisible (transport);
     addAndMakeVisible (arrangement);
     addAndMakeVisible (browser);
-    addAndMakeVisible (devices);
+    addAndMakeVisible (bottom);
+    bottom.onTabChanged = [this] { resized(); };
     transport.onAudioSettings = [this] { showAudioSettings(); };
+    transport.onAppearance = [this] { showAppearance(); };
     arrangement.onSelectionChanged = [this] { selectionChanged(); };
     arrangement.onPluginDropped = [this] (int track, const juce::String& id) { loadPlugin (id, track); };
     browser.onLoad = [this] (const PluginEntry& e) { loadPlugin (e.id, -2); };
     browser.onScanPlugins = [this] { showPluginScanner(); };
-    devices.onPluginDropped = [this] (const juce::String& id) { loadPlugin (id, -2); };
+    bottom.devices.onPluginDropped = [this] (const juce::String& id) { loadPlugin (id, -2); };
 
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (this);
@@ -86,7 +88,7 @@ void MainComponent::resized()
         menuBar->setBounds (r.removeFromTop (24));
     transport.setBounds (r.removeFromTop (transportHeight));
     browser.setBounds (r.removeFromLeft (browserWidth));
-    devices.setBounds (r.removeFromBottom (devicePanelHeight));
+    bottom.setBounds (r.removeFromBottom (bottom.getPreferredHeight()));
     arrangement.setBounds (r);
     rebuildBackdrop();
 }
@@ -164,7 +166,21 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
 void MainComponent::selectionChanged()
 {
     auto index = arrangement.getSelectedTrack();
-    devices.setTrack (index);
+    bottom.devices.setTrack (index);
+
+    // Selecting a MIDI clip opens its notes; selecting a track shows its devices.
+    auto clip = arrangement.getSelectedClip();
+    auto loc = api.getSession().findClip (clip);
+    if (loc.ptr != nullptr && dynamic_cast<te::MidiClip*> (loc.ptr) != nullptr)
+    {
+        bottom.roll.setClip (clip);
+        bottom.showTab (BottomPanel::Tab::notes);
+    }
+    else
+    {
+        bottom.roll.setClip ({});
+        bottom.showTab (BottomPanel::Tab::devices);
+    }
 
     // Like auto-arm: your MIDI keyboard plays the selected MIDI track's instrument.
     auto* track = api.getSession().getTrack (index);

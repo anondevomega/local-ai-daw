@@ -226,13 +226,13 @@ public:
         {
             if (track == nullptr)
             {
-                owner.selectTrack (-1);
+                owner.setSelection (-1, {});
                 if (e.mods.isPopupMenu())
                     owner.showAddTrackMenu();
                 return;
             }
 
-            owner.selectTrack (trackIndex);
+            owner.setSelection (trackIndex, {});
             auto local = e.getPosition().translated (-viewX, -trackIndex * laneHeight);
 
             if (muteRect().contains (local))
@@ -246,17 +246,15 @@ public:
 
         if (track == nullptr)
         {
-            owner.selectTrack (-1);
-            owner.selectedClip = {};
+            owner.setSelection (-1, {});
             if (e.mods.isPopupMenu())
                 owner.showAddTrackMenu();
             repaint();
             return;
         }
 
-        owner.selectTrack (trackIndex);
         auto* hit = clipAt (*track, e.x);
-        owner.selectedClip = hit != nullptr ? hit->itemID : te::EditItemID();
+        owner.setSelection (trackIndex, hit != nullptr ? hit->itemID : te::EditItemID());
 
         if (hit != nullptr)
         {
@@ -332,7 +330,7 @@ public:
             auto r = owner.api.execute ("create_midi_clip", args ({ { "track", trackIndex }, { "start_beats", bar }, { "length_beats", (double) perBar } }));
             if (r.ok)
                 if (auto* c = Session::getClipsInOrder (*track)[(size_t) (int) r.data["index"]])
-                    owner.selectedClip = c->itemID;
+                    owner.setSelection (trackIndex, c->itemID);
         }
     }
 
@@ -562,6 +560,8 @@ void ArrangementView::songReplaced()
     selectedTrack = -1;
     selectedClip = {};
     needsUpdate = true;
+    if (onSelectionChanged)
+        onSelectionChanged();
 }
 
 double ArrangementView::playheadBeats()
@@ -603,13 +603,17 @@ void ArrangementView::updateContentSize()
 
 void ArrangementView::selectTrack (int index)
 {
-    if (selectedTrack != index)
-    {
-        selectedTrack = index;
-        lanes->repaint();
-        if (onSelectionChanged)
-            onSelectionChanged();
-    }
+    if (selectedTrack != index || selectedClip.isValid())
+        setSelection (index, {});
+}
+
+void ArrangementView::setSelection (int track, te::EditItemID clip)
+{
+    selectedTrack = track;
+    selectedClip = clip;
+    lanes->repaint();
+    if (onSelectionChanged)
+        onSelectionChanged();
 }
 
 void ArrangementView::setZoom (double newPixelsPerBeat, int anchorX)
@@ -647,7 +651,7 @@ void ArrangementView::deleteSelectedClip()
     auto [t, c] = locateClip (selectedClip);
     if (t >= 0)
         api.execute ("delete_clip", args ({ { "track", t }, { "clip", c } }));
-    selectedClip = {};
+    setSelection (selectedTrack, {});
 }
 
 bool ArrangementView::keyPressed (const juce::KeyPress& key)

@@ -4,7 +4,7 @@
 #include "ArrangementView.h"
 #include "TransportBar.h"
 #include "BrowserPanel.h"
-#include "DevicePanel.h"
+#include "BottomPanel.h"
 #include "Appearance.h"
 
 namespace loopwright
@@ -38,7 +38,7 @@ private:
     TransportBar transport;
     ArrangementView arrangement;
     BrowserPanel browser;
-    DevicePanel devices;
+    BottomPanel bottom;
     std::unique_ptr<juce::MenuBarComponent> menuBar;
     std::unique_ptr<juce::FileChooser> chooser;
 

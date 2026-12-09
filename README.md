@@ -4,6 +4,7 @@ A local macOS DAW with an Ableton-style workflow, built to host your VST3 and Au
 plugins and to be driven end to end by an AI agent: Claude Desktop, Claude Cowork, or a
 local model through Ollama or LM Studio.
 
+![Piano roll](docs/phase2-pianoroll.png)
 ![Synthwave backdrop](docs/phase2-synthwave.png)
 ![Aurora backdrop](docs/phase2-aurora.png)
 
@@ -22,10 +23,13 @@ Works now:
 - **Plugins:** scan your VST3 and Audio Units (each is tested in a separate process, so a bad
   plugin can't crash the app), search them in the browser, double-click or drag to load onto a
   track, open their own editor windows. Built-in synth, sampler and effects included.
+- **Piano roll:** click a MIDI clip to open its notes. Click to draw, drag to move, drag the right
+  edge to resize, Delete to remove, arrows to nudge, Cmd+D duplicate, Cmd+A select all, click the
+  keys to hear a pitch. Grid 1/4 to 1/32. Everything is undoable.
 - **Device chain** panel per track; your MIDI keyboard plays the selected MIDI track.
 - **Appearance** (Options menu): backdrop scenes (Aurora, Synthwave, Midnight) or **your own
   image**, adjustable dimming and panel see-through, six accent colours. Saved between runs.
-- A **command API** of 36 tools (`get_song_state`, `create_track`, `create_midi_clip`,
+- A **command API** of 38 tools (`get_song_state`, `create_track`, `create_midi_clip`,
   `write_notes`, `set_tempo`, ...). The UI and, from phase 3, AI agents go through it.
 
 Next: plugin scanning and the device chain (phase 2), then the MCP server and local agent

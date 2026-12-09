@@ -123,6 +123,22 @@ std::vector<te::Clip*> Session::getClipsInOrder (te::ClipTrack& t)
     return clips;
 }
 
+Session::ClipLocation Session::findClip (te::EditItemID id) const
+{
+    if (! id.isValid())
+        return {};
+
+    auto tracks = getTracks();
+    for (int t = 0; t < tracks.size(); ++t)
+    {
+        auto clips = getClipsInOrder (*tracks.getUnchecked (t));
+        for (size_t c = 0; c < clips.size(); ++c)
+            if (clips[c]->itemID == id)
+                return { t, (int) c, clips[c] };
+    }
+    return {};
+}
+
 juce::Array<te::Plugin*> Session::getDevices (te::AudioTrack& t)
 {
     juce::Array<te::Plugin*> devices;

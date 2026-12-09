@@ -12,7 +12,7 @@ class TransportBar : public juce::Component,
 public:
     TransportBar (CommandApi&);
 
-    std::function<void()> onAudioSettings;
+    std::function<void()> onAudioSettings, onAppearance;
 
     void resized() override;
     void paint (juce::Graphics&) override;
@@ -23,7 +23,8 @@ private:
     CommandApi& api;
 
     juce::TextButton playButton { "Play" }, stopButton { "Stop" }, recordButton { "Rec" },
-                     loopButton { "Loop" }, clickButton { "Click" }, settingsButton { "Audio" };
+                     loopButton { "Loop" }, clickButton { "Click" }, settingsButton { "Audio" },
+                     lookButton { "Appearance" };
     juce::Label tempoLabel, sigLabel, positionLabel, tempoCaption, sigCaption;
 
     void timerCallback() override;

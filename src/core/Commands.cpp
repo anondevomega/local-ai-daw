@@ -360,7 +360,8 @@ void registerCoreCommands (CommandApi& api)
                        return CommandResult::failure ("That clip is not a MIDI clip");
                    juce::Array<juce::var> out;
                    for (auto* n : mc->getSequence().getNotes())
-                       out.add (obj ({ { "pitch", n->getNoteNumber() },
+                       out.add (obj ({ { "index", out.size() },
+                                       { "pitch", n->getNoteNumber() },
                                        { "start", n->getStartBeat().inBeats() },
                                        { "length", n->getLengthBeats().inBeats() },
                                        { "velocity", n->getVelocity() } }));
@@ -391,6 +392,89 @@ void registerCoreCommands (CommandApi& api)
                    if (dest != t)
                        c->moveTo (*dest);
                    return CommandResult::success();
+               } });
+
+    api.add ({ "edit_notes", "Changes existing notes in a MIDI clip: pitch, start, length and/or velocity. Use get_notes for the indexes. All edits happen as one undo step.",
+               Schema::object ({ trackArg, clipArg,
+                                 P { "edits", "array", "Edits to apply", true,
+                                     Schema::array (Schema::object ({ P { "index", "integer", "Note index from get_notes", true },
+                                                                      P { "pitch", "integer", "New MIDI note 0-127", false, range (0, 127) },
+                                                                      P { "start", "number", "New start in beats from clip start", false, range (0, 1e6) },
+                                                                      P { "length", "number", "New length in beats", false, range (0.001, 1e6) },
+                                                                      P { "velocity", "integer", "New velocity 1-127", false, range (1, 127) } })) } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* c = clipFrom (*t, a, error);
+                   FAIL_IF_NULL (c)
+                   auto* mc = dynamic_cast<te::MidiClip*> (c);
+                   if (mc == nullptr)
+                       return CommandResult::failure ("That clip is not a MIDI clip");
+                   auto* edits = a.get ("edits").getArray();
+                   if (edits == nullptr)
+                       return CommandResult::failure ("edits must be an array");
+
+                   auto& seq = mc->getSequence();
+                   juce::Array<te::MidiNote*> notes (seq.getNotes());   // snapshot: edits re-sort the live list
+
+                   struct Change { te::MidiNote* note; int pitch, velocity; double start, length; };
+                   std::vector<Change> changes;
+
+                   for (auto& e : *edits)
+                   {
+                       Args ea (e);
+                       auto index = ea.integer ("index", -1);
+                       if (! juce::isPositiveAndBelow (index, notes.size()))
+                           return CommandResult::failure ("No note at index " + juce::String (index) + " (the clip has " + juce::String (notes.size()) + ")");
+                       auto* n = notes.getUnchecked (index);
+                       Change ch { n, ea.integer ("pitch", n->getNoteNumber()), ea.integer ("velocity", n->getVelocity()),
+                                   ea.number ("start", n->getStartBeat().inBeats()), ea.number ("length", n->getLengthBeats().inBeats()) };
+                       if (! juce::isPositiveAndBelow (ch.pitch, 128) || ch.start < 0 || ch.length <= 0)
+                           return CommandResult::failure ("Note " + juce::String (index) + ": pitch must be 0-127, start >= 0, length > 0");
+                       changes.push_back (ch);
+                   }
+
+                   auto* um = &s.getUndoManager();
+                   for (auto& ch : changes)
+                   {
+                       ch.note->setNoteNumber (ch.pitch, um);
+                       ch.note->setVelocity (juce::jlimit (1, 127, ch.velocity), um);
+                       ch.note->setStartAndLength (te::BeatPosition::fromBeats (ch.start), te::BeatDuration::fromBeats (ch.length), um);
+                   }
+                   return CommandResult::success (obj ({ { "edited", (int) changes.size() } }));
+               } });
+
+    api.add ({ "delete_notes", "Deletes notes from a MIDI clip by index (see get_notes).",
+               Schema::object ({ trackArg, clipArg,
+                                 P { "indexes", "array", "Note indexes to delete", true, Schema::array (obj ({ { "type", "integer" } })) } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* c = clipFrom (*t, a, error);
+                   FAIL_IF_NULL (c)
+                   auto* mc = dynamic_cast<te::MidiClip*> (c);
+                   if (mc == nullptr)
+                       return CommandResult::failure ("That clip is not a MIDI clip");
+                   auto* idx = a.get ("indexes").getArray();
+                   if (idx == nullptr)
+                       return CommandResult::failure ("indexes must be an array");
+
+                   auto& seq = mc->getSequence();
+                   juce::Array<te::MidiNote*> notes (seq.getNotes()), doomed;
+                   for (auto& v : *idx)
+                   {
+                       auto i = (int) v;
+                       if (! juce::isPositiveAndBelow (i, notes.size()))
+                           return CommandResult::failure ("No note at index " + juce::String (i));
+                       doomed.addIfNotAlreadyThere (notes.getUnchecked (i));
+                   }
+                   for (auto* n : doomed)
+                       seq.removeNote (*n, &s.getUndoManager());
+                   return CommandResult::success (obj ({ { "deleted", doomed.size() }, { "note_count", seq.getNumNotes() } }));
                } });
 
     api.add ({ "delete_clip", "Removes a clip from a track.",

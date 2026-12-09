@@ -24,6 +24,9 @@ public:
     int getSelectedTrack() const noexcept   { return selectedTrack; }
     std::function<void()> onSelectionChanged;
     void selectTrack (int);
+    /** Selects a track and optionally one of its clips, and always tells listeners. */
+    void setSelection (int track, te::EditItemID clip);
+    te::EditItemID getSelectedClip() const noexcept   { return selectedClip; }
 
     /** A plugin dragged from the browser was dropped on a track (-1 = below the last track). */
     std::function<void (int track, const juce::String& pluginId)> onPluginDropped;
