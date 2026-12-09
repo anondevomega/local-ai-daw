@@ -5,6 +5,7 @@
 #include "TransportBar.h"
 #include "BrowserPanel.h"
 #include "BottomPanel.h"
+#include "ResizeBar.h"
 #include "Appearance.h"
 
 namespace loopwright
@@ -39,6 +40,9 @@ private:
     ArrangementView arrangement;
     BrowserPanel browser;
     BottomPanel bottom;
+    ResizeBar resizer;
+    int devicesHeight = 170, notesHeight = 330;
+    bool bottomMaximised = false;
     std::unique_ptr<juce::MenuBarComponent> menuBar;
     std::unique_ptr<juce::FileChooser> chooser;
 
@@ -47,6 +51,8 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void rebuildBackdrop();
     void showAppearance();
+    void setBottomMaximised (bool);
+    int getBottomHeight() const;
     void showAudioSettings();
     void newSong();
     void openSong();

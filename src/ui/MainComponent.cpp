@@ -16,6 +16,15 @@ MainComponent::MainComponent (CommandApi& a)
     addAndMakeVisible (browser);
     addAndMakeVisible (bottom);
     bottom.onTabChanged = [this] { resized(); };
+    bottom.onToggleMaximise = [this] { setBottomMaximised (! bottomMaximised); };
+    addAndMakeVisible (resizer);
+    resizer.onDrag = [this] (int dy)
+    {
+        auto& h = bottom.getTab() == BottomPanel::Tab::notes ? notesHeight : devicesHeight;
+        h -= dy;
+        resized();
+    };
+    resizer.onDoubleClick = [this] { setBottomMaximised (true); };
     transport.onAudioSettings = [this] { showAudioSettings(); };
     transport.onAppearance = [this] { showAppearance(); };
     arrangement.onSelectionChanged = [this] { selectionChanged(); };
@@ -70,6 +79,22 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
     repaint();
 }
 
+int MainComponent::getBottomHeight() const
+{
+    return bottom.getTab() == BottomPanel::Tab::notes ? notesHeight : devicesHeight;
+}
+
+void MainComponent::setBottomMaximised (bool on)
+{
+    bottomMaximised = on;
+    bottom.setMaximised (on);
+    resized();
+    if (on && bottom.getTab() == BottomPanel::Tab::notes)
+        bottom.roll.grabKeyboardFocus();
+    else if (! on)
+        arrangement.grabKeyboardFocus();
+}
+
 void MainComponent::showAppearance()
 {
     juce::DialogWindow::LaunchOptions o;
@@ -88,8 +113,23 @@ void MainComponent::resized()
         menuBar->setBounds (r.removeFromTop (24));
     transport.setBounds (r.removeFromTop (transportHeight));
     browser.setBounds (r.removeFromLeft (browserWidth));
-    bottom.setBounds (r.removeFromBottom (bottom.getPreferredHeight()));
-    arrangement.setBounds (r);
+
+    arrangement.setVisible (! bottomMaximised);
+    resizer.setVisible (! bottomMaximised);
+
+    if (bottomMaximised)
+    {
+        bottom.setBounds (r);
+    }
+    else
+    {
+        // Keep at least a thin strip of tabs at the bottom and a few tracks above.
+        auto height = juce::jlimit (34, juce::jmax (34, r.getHeight() - 130), getBottomHeight());
+        (bottom.getTab() == BottomPanel::Tab::notes ? notesHeight : devicesHeight) = height;
+        bottom.setBounds (r.removeFromBottom (height));
+        resizer.setBounds (r.removeFromBottom (7));
+        arrangement.setBounds (r);
+    }
     rebuildBackdrop();
 }
 
@@ -101,6 +141,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
 
     if (key == juce::KeyPress::spaceKey)       { togglePlay(); return true; }
+    if (cmd && shift && ch == 'f')             { setBottomMaximised (! bottomMaximised); return true; }
+    if (key == juce::KeyPress::escapeKey && bottomMaximised)  { setBottomMaximised (false); return true; }
     if (cmd && ch == 'z')                      { api.execute (shift ? "redo" : "undo"); return true; }
     if (cmd && ch == 's')                      { saveSong (shift); return true; }
     if (cmd && ch == 'o')                      { openSong(); return true; }

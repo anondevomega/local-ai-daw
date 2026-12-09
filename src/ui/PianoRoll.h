@@ -31,7 +31,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
 
-    static constexpr int keyWidth = 58, rowHeight = 13, toolbarHeight = 30, rulerHeight = 18;
+    static constexpr int keyWidth = 58, toolbarHeight = 30, rulerHeight = 18;
 
 private:
     CommandApi& api;
@@ -41,6 +41,7 @@ private:
 
     double pixelsPerBeat = 80.0;
     double scrollBeats = 0.0;
+    int rowHeight = 13;                  // vertical zoom: 8..40 pixels per semitone
     double scrollPitch = 84.0;           // pitch shown at the top edge
     double gridStep = 0.25;              // beats
     juce::Array<juce::ValueTree> selection;
@@ -92,6 +93,8 @@ private:
     void selectAll();
     void preview (int pitch, int velocity, bool hold = false);
     void revealNotes();
+    void clampScroll();
+    void zoomRows (int delta);
 };
 
 } // namespace loopwright

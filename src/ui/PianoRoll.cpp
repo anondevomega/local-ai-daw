@@ -39,7 +39,7 @@ PianoRoll::PianoRoll (CommandApi& a) : api (a)
     };
 
     addAndMakeVisible (hint);
-    hint.setText ("Click to draw a note, drag to move or resize, Delete to remove", juce::dontSendNotification);
+    hint.setText ("Click to draw, drag to move or resize, Delete removes. Alt+scroll zooms rows, Cmd+scroll zooms time.", juce::dontSendNotification);
     hint.setColour (juce::Label::textColourId, Palette::textDim);
     hint.setFont (juce::FontOptions (12.0f));
 
@@ -96,10 +96,30 @@ void PianoRoll::revealNotes()
     }
 }
 
+void PianoRoll::clampScroll()
+{
+    auto rows = (double) (getHeight() - toolbarHeight - rulerHeight) / rowHeight;
+    scrollPitch = juce::jlimit (juce::jmin (127.0, rows), 127.0, scrollPitch);
+    scrollBeats = juce::jmax (0.0, scrollBeats);
+}
+
+void PianoRoll::zoomRows (int delta)
+{
+    // Keep the pitch under the middle of the view where it was.
+    auto rows = (double) (getHeight() - toolbarHeight - rulerHeight) / rowHeight;
+    auto centre = scrollPitch - rows * 0.5;
+    rowHeight = juce::jlimit (8, 40, rowHeight + delta);
+    rows = (double) (getHeight() - toolbarHeight - rulerHeight) / rowHeight;
+    scrollPitch = centre + rows * 0.5;
+    clampScroll();
+    repaint();
+}
+
 void PianoRoll::resized()
 {
     gridBox.setBounds (keyWidth + 4, 4, 92, 22);
-    hint.setBounds (keyWidth + 104, 4, juce::jmax (0, getWidth() - keyWidth - 104 - 170), 22);
+    hint.setBounds (keyWidth + 104, 4, juce::jmax (0, getWidth() - keyWidth - 104 - 260), 22);
+    clampScroll();
 }
 
 void PianoRoll::timerCallback()
@@ -601,6 +621,11 @@ bool PianoRoll::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)  { deleteSelected(); return true; }
     if (cmd && key.getTextCharacter() == 'a')                                    { selectAll(); return true; }
     if (cmd && key.getTextCharacter() == 'd')                                    { duplicateSelected(); return true; }
+    if (key.getModifiers().isAltDown() && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+' || key.getTextCharacter() == '-'))
+    {
+        zoomRows (key.getTextCharacter() == '-' ? -2 : 2);
+        return true;
+    }
     if (cmd && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+')) { pixelsPerBeat = juce::jmin (400.0, pixelsPerBeat * 1.25); repaint(); return true; }
     if (cmd && key.getTextCharacter() == '-')                                    { pixelsPerBeat = juce::jmax (12.0, pixelsPerBeat / 1.25); repaint(); return true; }
 
@@ -630,6 +655,10 @@ void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
         auto anchor = xToBeat (e.x);
         pixelsPerBeat = juce::jlimit (12.0, 400.0, pixelsPerBeat * (w.deltaY > 0 ? 1.12 : 1.0 / 1.12));
         scrollBeats = juce::jmax (0.0, anchor - (e.x - keyWidth) / pixelsPerBeat);
+    }
+    else if (e.mods.isAltDown())
+    {
+        zoomRows (w.deltaY > 0 ? 2 : -2);
     }
     else
     {

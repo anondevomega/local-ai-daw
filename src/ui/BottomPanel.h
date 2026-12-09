@@ -18,14 +18,14 @@ public:
 
     void showTab (Tab);
     Tab getTab() const noexcept     { return tab; }
-    int getPreferredHeight() const  { return tab == Tab::notes ? 330 : 170; }
-    std::function<void()> onTabChanged;
+    std::function<void()> onTabChanged, onToggleMaximise;
+    void setMaximised (bool);
 
     void resized() override;
 
 private:
     Tab tab = Tab::devices;
-    juce::TextButton devicesTab { "Devices" }, notesTab { "Notes" };
+    juce::TextButton devicesTab { "Devices" }, notesTab { "Notes" }, maximiseButton { "Full screen" };
 };
 
 } // namespace loopwright
