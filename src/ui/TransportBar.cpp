@@ -63,6 +63,16 @@ TransportBar::TransportBar (CommandApi& a) : api (a)
         l.setFont (juce::FontOptions (15.0f, juce::Font::bold));
     };
     setupValue (tempoLabel);
+    tempoLabel.setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    tempoLabel.setTooltip ("Drag up/down or scroll to change the tempo. Shift = fine. Double-click to type.");
+    tempoLabel.minValue = 20.0;
+    tempoLabel.maxValue = 300.0;
+    tempoLabel.getValue = [this] { return api.getSession().getEdit().tempoSequence.getTempo (0)->getBpm(); };
+    tempoLabel.setValue = [this] (double bpm)
+    {
+        run ("set_tempo", objWith ("bpm", std::round (bpm * 100.0) / 100.0));
+        refresh();
+    };
     setupValue (sigLabel);
 
     tempoLabel.onTextChange = [this] { run ("set_tempo", objWith ("bpm", tempoLabel.getText().getDoubleValue())); };

@@ -67,6 +67,7 @@ private:
 
     void updateContentSize();
     void setZoom (double newPixelsPerBeat, int anchorX);
+    void setLaneHeight (int newHeight, int anchorY);
     void showAddTrackMenu();
     void deleteSelectedClip();
     void selectAllClips();

@@ -469,12 +469,18 @@ public:
 
     void mouseMagnify (const juce::MouseEvent& e, float scale) override
     {
-        owner.setZoom (owner.pixelsPerBeat * scale, e.x - owner.viewport.getViewPositionX());
+        // Pinch zooms time; hold Option/Alt or Shift while pinching to zoom the track heights instead.
+        if (e.mods.isAltDown() || e.mods.isShiftDown())
+            owner.setLaneHeight ((int) std::round (laneHeight * scale), e.y);
+        else
+            owner.setZoom (owner.pixelsPerBeat * scale, e.x - owner.viewport.getViewPositionX());
     }
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        if (e.mods.isCommandDown())
+        if (e.mods.isAltDown())
+            owner.setLaneHeight ((int) std::round (laneHeight * (w.deltaY > 0 ? 1.1 : 1.0 / 1.1)) + (w.deltaY > 0 ? 1 : -1), e.y);
+        else if (e.mods.isCommandDown())
             owner.setZoom (owner.pixelsPerBeat * (w.deltaY > 0 ? 1.15 : 1.0 / 1.15), e.x - owner.viewport.getViewPositionX());
         else
             Component::mouseWheelMove (e, w);
@@ -776,6 +782,17 @@ void ArrangementView::setZoom (double newPixelsPerBeat, int anchorX)
     pixelsPerBeat = juce::jlimit (0.5, 240.0, newPixelsPerBeat);
     updateContentSize();
     viewport.setViewPosition (juce::jmax (0, beatsToX (beatAtAnchor) - anchorX), viewport.getViewPositionY());
+    lanes->repaint();
+}
+
+void ArrangementView::setLaneHeight (int h, int anchorY)
+{
+    auto oldH = laneHeight;
+    auto trackAtAnchor = (double) anchorY / oldH;
+    laneHeight = juce::jlimit (18, 220, h);
+    updateContentSize();
+    viewport.setViewPosition (viewport.getViewPositionX(),
+                              juce::jmax (0, juce::roundToInt (trackAtAnchor * laneHeight) - (anchorY - viewport.getViewPositionY())));
     lanes->repaint();
 }
 
