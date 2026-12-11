@@ -8,7 +8,7 @@
 #include "ResizeBar.h"
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 /** The single main window: transport on top, browser left, arrangement centre,
     device chain along the bottom. */
@@ -67,4 +67,4 @@ private:
     void loadPlugin (const juce::String& pluginId, int track);
 };
 
-} // namespace loopwright
+} // namespace nova

@@ -3,7 +3,7 @@
 #include "core/CommandApi.h"
 #include "Theme.h"
 
-namespace loopwright
+namespace nova
 {
 /** Note editor for one MIDI clip.
     - Click empty space to draw a note (drag to set its length); click a note to select it,
@@ -104,4 +104,4 @@ private:
     void zoomRows (int delta);
 };
 
-} // namespace loopwright
+} // namespace nova

@@ -1,6 +1,6 @@
 #include "PluginWindow.h"
 
-namespace loopwright
+namespace nova
 {
 PluginWindow::PluginWindow (te::Plugin& p)
     : DocumentWindow (p.getName(), juce::Colours::black, DocumentWindow::closeButton), plugin (p)
@@ -93,4 +93,4 @@ void AppUIBehaviour::recreatePluginWindowContentAsync (te::Plugin& p)
     UIBehaviour::recreatePluginWindowContentAsync (p);
 }
 
-} // namespace loopwright
+} // namespace nova

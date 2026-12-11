@@ -1,6 +1,6 @@
 #include "PluginCatalog.h"
 
-namespace loopwright
+namespace nova
 {
 juce::var PluginEntry::toVar() const
 {
@@ -106,4 +106,4 @@ te::Plugin::Ptr PluginCatalog::create (te::Edit& edit, const PluginEntry& entry)
     return edit.getPluginCache().createNewPlugin (entry.xmlType, entry.description);
 }
 
-} // namespace loopwright
+} // namespace nova

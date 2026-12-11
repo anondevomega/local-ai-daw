@@ -2,7 +2,7 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
-namespace loopwright
+namespace nova
 {
 /** User-chosen look: backdrop (procedural scenes or your own image), how see-through the
     panels are, and the accent colour. Saved between runs. Everything that paints asks this. */
@@ -51,4 +51,4 @@ private:
     void changed();
 };
 
-} // namespace loopwright
+} // namespace nova

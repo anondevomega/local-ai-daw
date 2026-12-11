@@ -1,6 +1,6 @@
 #include "CommandApi.h"
 
-namespace loopwright
+namespace nova
 {
 juce::var CommandResult::toVar() const
 {
@@ -179,4 +179,4 @@ juce::var CommandApi::listTools() const
     return tools;
 }
 
-} // namespace loopwright
+} // namespace nova

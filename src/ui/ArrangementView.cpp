@@ -2,7 +2,7 @@
 #include "BrowserPanel.h"
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 namespace
 {
@@ -695,4 +695,4 @@ void ArrangementView::resized()
     updateContentSize();
 }
 
-} // namespace loopwright
+} // namespace nova

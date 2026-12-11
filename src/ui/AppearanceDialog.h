@@ -2,7 +2,7 @@
 
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 /** Options > Appearance: pick a backdrop (or your own image), how see-through the
     panels are, and the accent colour. Changes apply live. */
@@ -25,4 +25,4 @@ private:
     void syncControls();
 };
 
-} // namespace loopwright
+} // namespace nova

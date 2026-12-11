@@ -3,7 +3,7 @@
 #include "core/CommandApi.h"
 #include "Theme.h"
 
-namespace loopwright
+namespace nova
 {
 /** Bottom panel: the selected track's instruments and effects, left to right in signal order. */
 class DevicePanel : public juce::Component,
@@ -41,4 +41,4 @@ private:
     juce::String computeSignature();
 };
 
-} // namespace loopwright
+} // namespace nova

@@ -2,9 +2,9 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
-namespace loopwright
+namespace nova
 {
-/** Loopwright's own palette: graphite panels, a teal accent, warm record red. */
+/** Nova's own palette: graphite panels, a teal accent, warm record red. */
 namespace Palette
 {
     const juce::Colour background   { 0xff17191d };
@@ -35,4 +35,4 @@ public:
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
 };
 
-} // namespace loopwright
+} // namespace nova

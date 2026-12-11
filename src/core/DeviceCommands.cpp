@@ -3,7 +3,7 @@
 
 #include "CommandHelpers.h"
 
-namespace loopwright
+namespace nova
 {
 namespace
 {
@@ -274,4 +274,4 @@ void registerDeviceCommands (CommandApi& api)
                } });
 }
 
-} // namespace loopwright
+} // namespace nova

@@ -1,4 +1,4 @@
-# Loopwright (working name)
+# Nova
 
 A local macOS DAW with an Ableton-style workflow, built to host your VST3 and Audio Unit
 plugins and to be driven end to end by an AI agent: Claude Desktop, Claude Cowork, or a
@@ -18,7 +18,7 @@ Works now:
 - MIDI and audio tracks with mute, solo, volume readout, rename, delete
 - Arrangement timeline: ruler, beat grid, playhead, zoom, MIDI clips with note previews
 - Create clips (double-click a MIDI lane), drag to move (Alt for 1/16 steps), delete
-- Undo and redo for everything, save and open songs (`.lwsong`)
+- Undo and redo for everything, save and open songs (`.novasong`)
 - Audio and MIDI device settings
 - **Plugins:** scan your VST3 and Audio Units (each is tested in a separate process, so a bad
   plugin can't crash the app), search them in the browser, double-click or drag to load onto a
@@ -43,14 +43,14 @@ Needs macOS 12+, Xcode (or its command line tools) and CMake 3.22+ (`brew instal
 git clone https://github.com/anondevomega/local-ai-daw.git
 cd local-ai-daw
 ./scripts/build-mac.sh
-open build/Loopwright_artefacts/Release/Loopwright.app
+open build/Nova_artefacts/Release/Nova.app
 ```
 
 Open it with `--demo` to start with a small example song built entirely through the
 command API:
 
 ```bash
-build/Loopwright_artefacts/Release/Loopwright.app/Contents/MacOS/Loopwright --demo
+build/Nova_artefacts/Release/Nova.app/Contents/MacOS/Nova --demo
 ```
 
 Don't clone with `--recurse-submodules`: Tracktion Engine has a nested JUCE submodule on

@@ -3,7 +3,7 @@
 
 #include "CommandHelpers.h"
 
-namespace loopwright
+namespace nova
 {
 namespace
 {
@@ -105,7 +105,7 @@ void registerCoreCommands (CommandApi& api)
                Schema::object ({}), false,
                [] (Session& s, const Args&) { s.newSong(); return CommandResult::success (songState (s)); } });
 
-    api.add ({ "save_song", "Saves the song. Pass a path to save as a new file (.lwsong).",
+    api.add ({ "save_song", "Saves the song. Pass a path to save as a new file (.novasong).",
                Schema::object ({ P { "path", "string", "Absolute file path; omit to save in place" } }), false,
                [] (Session& s, const Args& a)
                {
@@ -117,7 +117,7 @@ void registerCoreCommands (CommandApi& api)
                } });
 
     api.add ({ "open_song", "Opens a saved song file, replacing the current song.",
-               Schema::object ({ P { "path", "string", "Absolute path of a .lwsong file", true } }), false,
+               Schema::object ({ P { "path", "string", "Absolute path of a .novasong file", true } }), false,
                [] (Session& s, const Args& a)
                {
                    auto r = s.openSong (juce::File (a.string ("path")));
@@ -505,4 +505,4 @@ void registerCoreCommands (CommandApi& api)
                } });
 }
 
-} // namespace loopwright
+} // namespace nova

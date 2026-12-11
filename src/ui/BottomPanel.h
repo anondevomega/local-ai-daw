@@ -3,7 +3,7 @@
 #include "DevicePanel.h"
 #include "PianoRoll.h"
 
-namespace loopwright
+namespace nova
 {
 /** Bottom area with two tabs: the selected track's devices, or the selected clip's notes. */
 class BottomPanel : public juce::Component
@@ -28,4 +28,4 @@ private:
     juce::TextButton devicesTab { "Devices" }, notesTab { "Notes" }, maximiseButton { "Full screen" };
 };
 
-} // namespace loopwright
+} // namespace nova

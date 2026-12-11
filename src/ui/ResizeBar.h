@@ -3,7 +3,7 @@
 #include "Theme.h"
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 /** A thin horizontal handle between two panels. Drag to resize; double-click to toggle full screen. */
 class ResizeBar : public juce::Component
@@ -48,4 +48,4 @@ private:
     int lastY = 0;
 };
 
-} // namespace loopwright
+} // namespace nova

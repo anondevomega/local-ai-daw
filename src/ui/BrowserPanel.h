@@ -3,7 +3,7 @@
 #include "core/CommandApi.h"
 #include "Theme.h"
 
-namespace loopwright
+namespace nova
 {
 /** Left-hand browser: built-in and scanned plugins, searchable.
     Double-click loads onto the selected track; drag onto a track or the device chain. */
@@ -48,4 +48,4 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 };
 
-} // namespace loopwright
+} // namespace nova

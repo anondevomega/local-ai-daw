@@ -2,7 +2,7 @@
 #include "BrowserPanel.h"
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 static juce::var trackDevice (int track, int device)
 {
@@ -196,4 +196,4 @@ void DevicePanel::itemDropped (const SourceDetails& d)
         onPluginDropped (d.description.toString().fromFirstOccurrenceOf (BrowserPanel::dragPrefix, false, false));
 }
 
-} // namespace loopwright
+} // namespace nova

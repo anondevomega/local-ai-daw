@@ -1,6 +1,6 @@
 #include "core/CommandApi.h"
 
-namespace loopwright::tests
+namespace nova::tests
 {
 extern tracktion::Engine* engine;
 
@@ -9,7 +9,7 @@ static juce::var json (const char* text)  { return juce::JSON::parse (juce::Stri
 class CommandApiTests : public juce::UnitTest
 {
 public:
-    CommandApiTests() : juce::UnitTest ("Command API", "Loopwright") {}
+    CommandApiTests() : juce::UnitTest ("Command API", "Nova") {}
 
     void runTest() override
     {
@@ -104,7 +104,7 @@ public:
 
         beginTest ("Save and reopen keeps tracks and notes");
         {
-            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("loopwright_test.lwsong");
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova_test.novasong");
             file.deleteFile();
             auto saved = api.execute ("save_song", juce::JSON::parse ("{\"path\": " + juce::JSON::toString (file.getFullPathName()) + "}"));
             expect (saved.ok, saved.error);
@@ -232,4 +232,4 @@ public:
 
 static CommandApiTests commandApiTests;
 
-} // namespace loopwright::tests
+} // namespace nova::tests

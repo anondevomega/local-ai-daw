@@ -5,7 +5,7 @@ This is the short version kept next to the code.
 
 - **Engine:** Tracktion Engine on JUCE. A song is a Tracktion `Edit`; all tracks are
   `AudioTrack`s, and our user-facing kind (MIDI or audio) is stored on the track state as
-  `loopwrightKind`.
+  `novaKind`.
 - **Command API** (`src/core`): every action is a named command with a JSON Schema for its
   arguments. The UI calls these, and so will AI agents, so both can do the same things and
   every change is one undo step. `CommandApi::listTools()` returns MCP-style tool

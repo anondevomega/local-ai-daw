@@ -1,7 +1,7 @@
 #include "Appearance.h"
 #include "Theme.h"
 
-namespace loopwright
+namespace nova
 {
 static const juce::Colour accents[] = { juce::Colour (0xff38c9b4), juce::Colour (0xff9b7ae0), juce::Colour (0xffff6f91),
                                         juce::Colour (0xff8fd14f), juce::Colour (0xff4f9dff), juce::Colour (0xffffb347) };
@@ -188,4 +188,4 @@ juce::Image Appearance::render (int width, int height) const
     return img;
 }
 
-} // namespace loopwright
+} // namespace nova

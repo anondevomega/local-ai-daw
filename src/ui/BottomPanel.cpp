@@ -1,6 +1,6 @@
 #include "BottomPanel.h"
 
-namespace loopwright
+namespace nova
 {
 BottomPanel::BottomPanel (CommandApi& api) : devices (api), roll (api)
 {
@@ -45,4 +45,4 @@ void BottomPanel::resized()
     maximiseButton.setBounds (getWidth() - 250, 4, 84, 22);
 }
 
-} // namespace loopwright
+} // namespace nova

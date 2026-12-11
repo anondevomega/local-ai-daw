@@ -21,11 +21,11 @@ jobs:
             libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev libxi-dev \
             libxcomposite-dev libgl1-mesa-dev
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOOPWRIGHT_BUILD_APP=OFF
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNOVA_BUILD_APP=OFF
       - name: Build
-        run: cmake --build build --target LoopwrightTests
+        run: cmake --build build --target NovaTests
       - name: Test
-        run: ./build/LoopwrightTests_artefacts/Release/LoopwrightTests
+        run: ./build/NovaTests_artefacts/Release/NovaTests
 
   app-macos:
     name: macOS app
@@ -40,18 +40,18 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build
-        run: cmake --build build --config Release --target Loopwright LoopwrightTests -- -quiet
+        run: cmake --build build --config Release --target Nova NovaTests -- -quiet
       - name: Test
-        run: ./build/LoopwrightTests_artefacts/Release/LoopwrightTests
+        run: ./build/NovaTests_artefacts/Release/NovaTests
       - name: Package
         run: |
-          cd build/Loopwright_artefacts/Release
-          ../../../scripts/finish-app.sh Loopwright.app   # privacy strings + ad-hoc signature so Apple Silicon will run it
-          ditto -c -k --keepParent Loopwright.app Loopwright-macos-arm64.zip
+          cd build/Nova_artefacts/Release
+          ../../../scripts/finish-app.sh Nova.app   # privacy strings + ad-hoc signature so Apple Silicon will run it
+          ditto -c -k --keepParent Nova.app Nova-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Loopwright-macos-arm64
-          path: build/Loopwright_artefacts/Release/Loopwright-macos-arm64.zip
+          name: Nova-macos-arm64
+          path: build/Nova_artefacts/Release/Nova-macos-arm64.zip
       - name: Publish latest build
         if: github.ref == 'refs/heads/main'
         env:
@@ -60,4 +60,5 @@ jobs:
           gh release view latest-build >/dev/null 2>&1 || \
             gh release create latest-build --prerelease --title "Latest build" \
               --notes "Built automatically from main. Unsigned: right-click the app and choose Open the first time."
-          gh release upload latest-build build/Loopwright_artefacts/Release/Loopwright-macos-arm64.zip --clobber
+          gh release delete-asset latest-build Loopwright-macos-arm64.zip -y 2>/dev/null || true   # pre-rename asset
+          gh release upload latest-build build/Nova_artefacts/Release/Nova-macos-arm64.zip --clobber

@@ -3,12 +3,12 @@
 #include "ui/PluginWindow.h"
 #include "ui/Appearance.h"
 
-namespace loopwright
+namespace nova
 {
-class LoopwrightApplication : public juce::JUCEApplication
+class NovaApplication : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override       { return "Loopwright"; }
+    const juce::String getApplicationName() override       { return "Nova"; }
     const juce::String getApplicationVersion() override    { return "0.1.0"; }
     // Plugin scanning launches a copy of the app as a child process, so this must be true.
     bool moreThanOneInstanceAllowed() override             { return true; }
@@ -19,7 +19,7 @@ public:
         if (te::PluginManager::startChildProcessPluginScan (commandLine))
             return;
 
-        engine = std::make_unique<te::Engine> ("Loopwright", std::make_unique<AppUIBehaviour>(), nullptr);
+        engine = std::make_unique<te::Engine> ("Nova", std::make_unique<AppUIBehaviour>(), nullptr);
         engine->getPluginManager().setUsesSeparateProcessForScanning (true);
         Appearance::get().load (&engine->getPropertyStorage().getPropertiesFile());
         session = std::make_unique<Session> (*engine);
@@ -98,7 +98,7 @@ private:
     {
     public:
         explicit MainWindow (CommandApi& api)
-            : DocumentWindow ("Loopwright", Palette::background, DocumentWindow::allButtons)
+            : DocumentWindow ("Nova", Palette::background, DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent (api), true);
@@ -122,6 +122,6 @@ private:
     std::unique_ptr<MainWindow> window;
 };
 
-} // namespace loopwright
+} // namespace nova
 
-START_JUCE_APPLICATION (loopwright::LoopwrightApplication)
+START_JUCE_APPLICATION (nova::NovaApplication)

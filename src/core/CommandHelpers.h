@@ -4,7 +4,7 @@
 
 #include "CommandApi.h"
 
-namespace loopwright::detail
+namespace nova::detail
 {
 inline juce::var obj (std::initializer_list<std::pair<const char*, juce::var>> items)
 {
@@ -29,4 +29,4 @@ inline te::AudioTrack* trackFrom (Session& s, const Args& a, juce::String& error
 
 #define FAIL_IF_NULL(ptr) if ((ptr) == nullptr) return CommandResult::failure (error);
 
-} // namespace loopwright::detail
+} // namespace nova::detail

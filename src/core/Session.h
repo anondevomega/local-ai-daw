@@ -2,7 +2,7 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
-namespace loopwright
+namespace nova
 {
 namespace te = tracktion;
 
@@ -76,4 +76,4 @@ private:
     static juce::File defaultSongFile();
 };
 
-} // namespace loopwright
+} // namespace nova

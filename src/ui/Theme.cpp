@@ -1,7 +1,7 @@
 #include "Theme.h"
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 juce::Colour Palette::trackColour (int index)
 {
@@ -59,4 +59,4 @@ juce::Font Theme::getTextButtonFont (juce::TextButton&, int buttonHeight)
     return juce::Font (juce::FontOptions (juce::jmin (14.0f, (float) buttonHeight * 0.55f)));
 }
 
-} // namespace loopwright
+} // namespace nova

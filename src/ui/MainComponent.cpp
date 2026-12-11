@@ -1,7 +1,7 @@
 #include "MainComponent.h"
 #include "AppearanceDialog.h"
 
-namespace loopwright
+namespace nova
 {
 static constexpr int browserWidth = 230, devicePanelHeight = 160, transportHeight = 50;
 
@@ -290,7 +290,7 @@ void MainComponent::showPluginScanner()
         {
             addAndMakeVisible (intro);
             intro.setText ("Scan once to add your plugins to the browser. Each plugin is tested in a separate "
-                           "process, so one that crashes is skipped instead of taking Loopwright down.",
+                           "process, so one that crashes is skipped instead of taking Nova down.",
                            juce::dontSendNotification);
             intro.setColour (juce::Label::textColourId, Palette::textDim);
 
@@ -364,7 +364,7 @@ void MainComponent::openSong()
         if (! ok)
             return;
 
-        chooser = std::make_unique<juce::FileChooser> ("Open song", api.getSession().getSongFile().getParentDirectory(), "*.lwsong");
+        chooser = std::make_unique<juce::FileChooser> ("Open song", api.getSession().getSongFile().getParentDirectory(), "*.novasong;*.lwsong");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& fc)
         {
@@ -391,7 +391,7 @@ void MainComponent::saveSong (bool saveAs)
         return;
     }
 
-    chooser = std::make_unique<juce::FileChooser> ("Save song", current, "*.lwsong");
+    chooser = std::make_unique<juce::FileChooser> ("Save song", current, "*.novasong");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
     {
@@ -400,7 +400,7 @@ void MainComponent::saveSong (bool saveAs)
             return;
 
         auto* o = new juce::DynamicObject();
-        o->setProperty ("path", f.withFileExtension ("lwsong").getFullPathName());
+        o->setProperty ("path", f.withFileExtension ("novasong").getFullPathName());
         auto r = api.execute ("save_song", juce::var (o));
         if (! r.ok)
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not save song", r.error);
@@ -435,4 +435,4 @@ void MainComponent::confirmQuit (std::function<void (bool)> callback)
     });
 }
 
-} // namespace loopwright
+} // namespace nova

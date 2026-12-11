@@ -1,7 +1,7 @@
 #include "TransportBar.h"
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 static juce::var objWith (const char* key, juce::var value)
 {
@@ -172,4 +172,4 @@ void TransportBar::resized()
     positionLabel.setBounds (centre);
 }
 
-} // namespace loopwright
+} // namespace nova

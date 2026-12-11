@@ -1,8 +1,9 @@
 #include "Session.h"
 
-namespace loopwright
+namespace nova
 {
-static const juce::Identifier trackKindProperty ("loopwrightKind");
+static const juce::Identifier trackKindProperty ("novaKind");
+static const juce::Identifier legacyTrackKindProperty ("loopwrightKind"); // songs saved before the rename to Nova
 
 Session::Session (te::Engine& e) : engine (e)
 {
@@ -17,8 +18,8 @@ Session::~Session()
 
 juce::File Session::defaultSongFile()
 {
-    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Loopwright");
-    return dir.getNonexistentChildFile ("Untitled", ".lwsong", false);
+    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Nova");
+    return dir.getNonexistentChildFile ("Untitled", ".novasong", false);
 }
 
 void Session::setEdit (std::unique_ptr<te::Edit> newEdit)
@@ -112,7 +113,8 @@ te::AudioTrack* Session::insertTrack (TrackKind kind, const juce::String& name)
 
 TrackKind Session::getKind (const te::Track& t)
 {
-    return t.state.getProperty (trackKindProperty).toString() == "midi" ? TrackKind::midi : TrackKind::audio;
+    auto kind = t.state.getProperty (trackKindProperty, t.state.getProperty (legacyTrackKindProperty)).toString();
+    return kind == "midi" ? TrackKind::midi : TrackKind::audio;
 }
 
 std::vector<te::Clip*> Session::getClipsInOrder (te::ClipTrack& t)
@@ -206,4 +208,4 @@ int Session::getBeatsPerBar() const
     return 4;
 }
 
-} // namespace loopwright
+} // namespace nova

@@ -1,7 +1,7 @@
 #include "BrowserPanel.h"
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 BrowserPanel::BrowserPanel (PluginCatalog& c) : catalog (c)
 {
@@ -163,4 +163,4 @@ void BrowserPanel::resized()
     list.setBounds (r.withTrimmedBottom (6));
 }
 
-} // namespace loopwright
+} // namespace nova

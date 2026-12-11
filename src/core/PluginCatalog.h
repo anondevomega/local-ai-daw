@@ -2,7 +2,7 @@
 
 #include "Session.h"
 
-namespace loopwright
+namespace nova
 {
 /** Everything that can go in a device chain: Tracktion's built-in instruments and
     effects plus every scanned VST3 and Audio Unit. */
@@ -36,4 +36,4 @@ private:
     te::Engine& engine;
 };
 
-} // namespace loopwright
+} // namespace nova

@@ -3,7 +3,7 @@
 #include "core/CommandApi.h"
 #include "Theme.h"
 
-namespace loopwright
+namespace nova
 {
 /** The arrangement: a ruler, track headers on the left and clip lanes on a beat grid.
     Every edit goes through the CommandApi, so it is undoable and mirrors what an AI can do. */
@@ -67,4 +67,4 @@ private:
     std::pair<int, int> locateClip (te::EditItemID);
 };
 
-} // namespace loopwright
+} // namespace nova

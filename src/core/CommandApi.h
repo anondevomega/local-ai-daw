@@ -3,7 +3,7 @@
 #include "Session.h"
 #include "PluginCatalog.h"
 
-namespace loopwright
+namespace nova
 {
 /** What a command returns: data on success, a readable error otherwise. */
 struct CommandResult
@@ -99,4 +99,4 @@ void registerCoreCommands (CommandApi&);
 /** Registers plugin and device-chain commands. */
 void registerDeviceCommands (CommandApi&);
 
-} // namespace loopwright
+} // namespace nova

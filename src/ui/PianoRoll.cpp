@@ -1,7 +1,7 @@
 #include "PianoRoll.h"
 #include "Appearance.h"
 
-namespace loopwright
+namespace nova
 {
 namespace
 {
@@ -732,4 +732,4 @@ void PianoRoll::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
     repaint();
 }
 
-} // namespace loopwright
+} // namespace nova

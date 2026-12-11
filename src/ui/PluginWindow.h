@@ -2,7 +2,7 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
-namespace loopwright
+namespace nova
 {
 namespace te = tracktion;
 
@@ -34,4 +34,4 @@ public:
     void recreatePluginWindowContentAsync (te::Plugin&) override;
 };
 
-} // namespace loopwright
+} // namespace nova

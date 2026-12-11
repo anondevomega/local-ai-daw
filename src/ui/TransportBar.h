@@ -3,7 +3,7 @@
 #include "core/CommandApi.h"
 #include "Theme.h"
 
-namespace loopwright
+namespace nova
 {
 /** Top bar: play, stop, record, loop, metronome, tempo, time signature, position. */
 class TransportBar : public juce::Component,
@@ -32,4 +32,4 @@ private:
     void run (const juce::String& name, const juce::var& args = {});
 };
 
-} // namespace loopwright
+} // namespace nova

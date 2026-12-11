@@ -1,7 +1,7 @@
 #include "AppearanceDialog.h"
 #include "Theme.h"
 
-namespace loopwright
+namespace nova
 {
 static const juce::Colour swatchColours[] = { juce::Colour (0xff38c9b4), juce::Colour (0xff9b7ae0), juce::Colour (0xffff6f91),
                                               juce::Colour (0xff8fd14f), juce::Colour (0xff4f9dff), juce::Colour (0xffffb347) };
@@ -147,4 +147,4 @@ void AppearanceDialog::resized()
     hint.setBounds (r.removeFromTop (50));
 }
 
-} // namespace loopwright
+} // namespace nova
