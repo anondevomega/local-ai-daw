@@ -31,15 +31,24 @@ public:
     /** A plugin dragged from the browser was dropped on a track (-1 = below the last track). */
     std::function<void (int track, const juce::String& pluginId)> onPluginDropped;
 
-    static constexpr int headerWidth = 190, laneHeight = 72, rulerHeight = 26;
+    static constexpr int headerWidth = 190, rulerHeight = 26, overviewHeight = 34, defaultLaneHeight = 72;
+    /** Height of a track lane; shrinks when the whole song is fitted on screen. */
+    static inline int laneHeight = defaultLaneHeight;
+
+    /** Fits the whole song across the width and every track into the height. */
+    void fitAll();
+    bool isCompact() const noexcept   { return laneHeight < 52; }
 
 private:
     class Ruler;
+    class Overview;
     class Lanes;
 
     CommandApi& api;
     juce::Viewport viewport;
     std::unique_ptr<Ruler> ruler;
+    std::unique_ptr<Overview> overview;
+    bool fitPending = true;
     std::unique_ptr<Lanes> lanes;
 
     double pixelsPerBeat = 28.0;

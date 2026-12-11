@@ -35,6 +35,115 @@ void drawBeatGrid (juce::Graphics& g, juce::Rectangle<int> area, double pixelsPe
 } // namespace
 
 //==============================================================================
+class ArrangementView::Overview : public juce::Component
+{
+public:
+    explicit Overview (ArrangementView& o) : owner (o) {}
+
+    double totalBeats() const
+    {
+        auto& s = owner.session();
+        return juce::jmax ((double) s.getBeatsPerBar() * 8.0, s.secondsToBeats (s.getEdit().getLength().inSeconds()) + s.getBeatsPerBar());
+    }
+
+    juce::Rectangle<int> area() const   { return getLocalBounds().withTrimmedLeft (headerWidth).reduced (0, 4); }
+    int beatToX (double b) const        { auto a = area(); return a.getX() + juce::roundToInt (b / totalBeats() * a.getWidth()); }
+    double xToBeat (int x) const        { auto a = area(); return (x - a.getX()) * totalBeats() / juce::jmax (1, a.getWidth()); }
+
+    juce::Rectangle<int> viewRect() const
+    {
+        auto a = area();
+        auto b0 = juce::jmax (0.0, owner.xToBeats (owner.viewport.getViewPositionX() + headerWidth));
+        auto b1 = owner.xToBeats (owner.viewport.getViewPositionX() + owner.viewport.getViewWidth());
+        auto x0 = beatToX (b0), x1 = juce::jmax (x0 + 6, beatToX (juce::jmin (b1, totalBeats())));
+        return { x0, a.getY(), x1 - x0, a.getHeight() };
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Appearance::panel());
+        auto a = area();
+        g.setColour (Palette::textDim);
+        g.setFont (juce::FontOptions (11.0f));
+        g.drawText ("Overview", 10, 0, headerWidth - 10, getHeight(), juce::Justification::centredLeft, false);
+
+        auto& s = owner.session();
+        auto tracks = s.getTracks();
+        auto n = juce::jmax (1, tracks.size());
+        auto rowH = (float) a.getHeight() / (float) n;
+        for (int t = 0; t < tracks.size(); ++t)
+            for (auto* c : Session::getClipsInOrder (*tracks.getUnchecked (t)))
+            {
+                auto x0 = beatToX (c->getStartBeat().inBeats()), x1 = beatToX (c->getEndBeat().inBeats());
+                g.setColour (Palette::trackColour (t).withAlpha (0.85f));
+                g.fillRect ((float) x0, (float) a.getY() + t * rowH, (float) juce::jmax (1, x1 - x0), juce::jmax (1.0f, rowH - 0.5f));
+            }
+
+        auto v = viewRect();
+        g.setColour (Appearance::accent().withAlpha (0.22f));
+        g.fillRect (v);
+        g.setColour (Appearance::accent());
+        g.drawRect (v, 1);
+
+        auto px = beatToX (owner.playheadBeats());
+        g.setColour (Palette::text);
+        g.drawVerticalLine (px, (float) a.getY(), (float) a.getBottom());
+        g.setColour (Palette::outline);
+        g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        auto v = viewRect();
+        mode = std::abs (e.x - v.getX()) < 6 ? leftEdge : std::abs (e.x - v.getRight()) < 6 ? rightEdge : v.contains (e.getPosition()) ? move : jump;
+        grabOffset = xToBeat (e.x) - owner.xToBeats (owner.viewport.getViewPositionX() + headerWidth);
+        if (mode == jump)
+        {
+            // Centre the view on the clicked spot.
+            grabOffset = (owner.xToBeats (owner.viewport.getViewPositionX() + owner.viewport.getViewWidth()) - owner.xToBeats (owner.viewport.getViewPositionX() + headerWidth)) / 2.0;
+            mode = move;
+            mouseDrag (e);
+        }
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        auto beat = xToBeat (e.x);
+        auto& vp = owner.viewport;
+        auto firstVisible = owner.xToBeats (vp.getViewPositionX() + headerWidth);
+        auto lastVisible = owner.xToBeats (vp.getViewPositionX() + vp.getViewWidth());
+
+        if (mode == move)
+        {
+            vp.setViewPosition (juce::jmax (0, owner.beatsToX (juce::jmax (0.0, beat - grabOffset)) - headerWidth), vp.getViewPositionY());
+        }
+        else if (mode == leftEdge || mode == rightEdge)
+        {
+            auto first = mode == leftEdge ? juce::jmin (beat, lastVisible - 1.0) : firstVisible;
+            auto last  = mode == rightEdge ? juce::jmax (beat, firstVisible + 1.0) : lastVisible;
+            auto avail = (double) juce::jmax (100, vp.getViewWidth() - headerWidth);
+            owner.pixelsPerBeat = juce::jlimit (2.0, 240.0, avail / juce::jmax (1.0, last - first));
+            owner.updateContentSize();
+            vp.setViewPosition (juce::jmax (0, owner.beatsToX (juce::jmax (0.0, first)) - headerWidth), vp.getViewPositionY());
+        }
+        owner.needsUpdate = true;
+        repaint();
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        auto v = viewRect();
+        setMouseCursor (std::abs (e.x - v.getX()) < 6 || std::abs (e.x - v.getRight()) < 6 ? juce::MouseCursor::LeftRightResizeCursor
+                                                                                           : juce::MouseCursor::NormalCursor);
+    }
+
+private:
+    enum Mode { jump, move, leftEdge, rightEdge };
+    ArrangementView& owner;
+    Mode mode = jump;
+    double grabOffset = 0;
+};
+
 class ArrangementView::Ruler : public juce::Component
 {
 public:
@@ -358,6 +467,11 @@ public:
         }
     }
 
+    void mouseMagnify (const juce::MouseEvent& e, float scale) override
+    {
+        owner.setZoom (owner.pixelsPerBeat * scale, e.x - owner.viewport.getViewPositionX());
+    }
+
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
         if (e.mods.isCommandDown())
@@ -378,9 +492,10 @@ private:
         bool moved = false;
     } drag;
 
-    static juce::Rectangle<int> nameRect()  { return { 14, 8, headerWidth - 24, 20 }; }
-    static juce::Rectangle<int> muteRect()  { return { 14, laneHeight - 30, 24, 20 }; }
-    static juce::Rectangle<int> soloRect()  { return { 42, laneHeight - 30, 24, 20 }; }
+    static bool compact()  { return laneHeight < 52; }
+    static juce::Rectangle<int> nameRect()  { return compact() ? juce::Rectangle<int> { 12, (laneHeight - 18) / 2, headerWidth - 84, 18 } : juce::Rectangle<int> { 14, 8, headerWidth - 24, 20 }; }
+    static juce::Rectangle<int> muteRect()  { return compact() ? juce::Rectangle<int> { headerWidth - 66, (laneHeight - 18) / 2, 26, 18 } : juce::Rectangle<int> { 14, laneHeight - 30, 24, 20 }; }
+    static juce::Rectangle<int> soloRect()  { return compact() ? juce::Rectangle<int> { headerWidth - 36, (laneHeight - 18) / 2, 26, 18 } : juce::Rectangle<int> { 42, laneHeight - 30, 24, 20 }; }
 
     void grabOwnerFocus()   { owner.grabKeyboardFocus(); }
 
@@ -497,7 +612,8 @@ private:
         auto info = (instrumentName.isNotEmpty() ? instrumentName
                                                  : juce::String (Session::getKind (t) == TrackKind::midi ? "MIDI, no instrument" : "Audio"))
                   + "   " + (vol != nullptr ? juce::Decibels::toString (vol->getVolumeDb(), 1) : juce::String());
-        g.drawText (info, local ({ 14, 28, headerWidth - 24, 14 }), juce::Justification::centredLeft, true);
+        if (! compact())
+            g.drawText (info, local ({ 14, 28, headerWidth - 24, 14 }), juce::Justification::centredLeft, true);
 
         auto drawToggle = [&] (juce::Rectangle<int> lr, const juce::String& label, bool on, juce::Colour onColour)
         {
@@ -559,6 +675,8 @@ ArrangementView::ArrangementView (CommandApi& a) : api (a)
 {
     ruler = std::make_unique<Ruler> (*this);
     lanes = std::make_unique<Lanes> (*this);
+    overview = std::make_unique<Overview> (*this);
+    addAndMakeVisible (*overview);
     addAndMakeVisible (*ruler);
     addAndMakeVisible (viewport);
     viewport.setViewedComponent (lanes.get(), false);
@@ -584,6 +702,7 @@ void ArrangementView::songReplaced()
     selectedTrack = -1;
     selectedClip = {};
     needsUpdate = true;
+    fitPending = true;
     if (onSelectionChanged)
         onSelectionChanged();
 }
@@ -595,6 +714,13 @@ double ArrangementView::playheadBeats()
 
 void ArrangementView::timerCallback()
 {
+    if (fitPending && viewport.getViewWidth() > 300 && viewport.getViewHeight() > 100)
+    {
+        fitPending = false;
+        if (session().getEdit().getLength().inSeconds() > 1.0)
+            fitAll();
+    }
+
     if (needsUpdate)
     {
         needsUpdate = false;
@@ -613,6 +739,7 @@ void ArrangementView::timerCallback()
     }
 
     ruler->repaint();
+    overview->repaint();
 }
 
 void ArrangementView::updateContentSize()
@@ -621,7 +748,7 @@ void ArrangementView::updateContentSize()
     auto lengthBeats = s.secondsToBeats (s.getEdit().getLength().inSeconds());
     auto minBeats = juce::jmax (lengthBeats + s.getBeatsPerBar() * 16.0, s.getBeatsPerBar() * 64.0);
     auto width = juce::jmax (viewport.getMaximumVisibleWidth(), beatsToX (minBeats));
-    auto height = juce::jmax (viewport.getMaximumVisibleHeight(), (s.getTracks().size() + 2) * laneHeight);
+    auto height = juce::jmax (viewport.getMaximumVisibleHeight(), (s.getTracks().size() + 1) * laneHeight);
     lanes->setSize (width, height);
 }
 
@@ -646,7 +773,7 @@ void ArrangementView::setSelection (int track, te::EditItemID clip)
 void ArrangementView::setZoom (double newPixelsPerBeat, int anchorX)
 {
     auto beatAtAnchor = xToBeats (viewport.getViewPositionX() + anchorX);
-    pixelsPerBeat = juce::jlimit (2.0, 240.0, newPixelsPerBeat);
+    pixelsPerBeat = juce::jlimit (0.5, 240.0, newPixelsPerBeat);
     updateContentSize();
     viewport.setViewPosition (juce::jmax (0, beatsToX (beatAtAnchor) - anchorX), viewport.getViewPositionY());
     lanes->repaint();
@@ -774,6 +901,12 @@ void ArrangementView::loopSelection()
 }
 
 // Z fits the selected clips on screen, Shift+Z (or nothing selected) fits the whole song.
+void ArrangementView::fitAll()
+{
+    zoomToFit (false);
+    viewport.setViewPosition (0, 0);
+}
+
 void ArrangementView::zoomToFit (bool selectionOnly)
 {
     double first = 1.0e9, last = 0.0;
@@ -792,8 +925,13 @@ void ArrangementView::zoomToFit (bool selectionOnly)
         last = juce::jmax ((double) session().getBeatsPerBar() * 4.0, session().secondsToBeats (session().getEdit().getLength().inSeconds()));
     }
 
+    if (! selectionOnly)
+        laneHeight = juce::jlimit (22, defaultLaneHeight, (viewport.getMaximumVisibleHeight() - 2) / (session().getTracks().size() + 1));
+    else
+        laneHeight = defaultLaneHeight;
+
     auto avail = (double) juce::jmax (100, viewport.getViewWidth() - headerWidth - 40);
-    pixelsPerBeat = juce::jlimit (2.0, 240.0, avail / (last - first));
+    pixelsPerBeat = juce::jlimit (0.5, 240.0, avail / (last - first));
     updateContentSize();
     viewport.setViewPosition (juce::jmax (0, beatsToX (first) - headerWidth - 8), viewport.getViewPositionY());
     lanes->repaint();
@@ -845,6 +983,7 @@ void ArrangementView::paint (juce::Graphics&)
 void ArrangementView::resized()
 {
     auto r = getLocalBounds();
+    overview->setBounds (r.removeFromTop (overviewHeight));
     ruler->setBounds (r.removeFromTop (rulerHeight));
     viewport.setBounds (r);
     updateContentSize();

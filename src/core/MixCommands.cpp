@@ -127,21 +127,29 @@ void registerMixCommands (CommandApi& api)
 
     api.add ({ "create_group", "Groups tracks into a group track with its own volume, mute and solo (like Ableton's Cmd+G). The group sums its tracks' audio.",
                Schema::object ({ P { "name", "string", "Group name", true },
-                                 P { "tracks", "array", "Track indexes to put in the group", true, Schema::array (obj ({ { "type", "integer" } })) } }), true,
+                                 P { "tracks", "array", "Track indexes to put in the group", false, Schema::array (obj ({ { "type", "integer" } })) },
+                                 P { "groups", "array", "Names of existing groups to nest inside the new group", false, Schema::array (obj ({ { "type", "string" } })) } }), true,
                [] (Session& s, const Args& a)
                {
-                   auto* list = a.get ("tracks").getArray();
-                   if (list == nullptr || list->isEmpty())
-                       return CommandResult::failure ("tracks must list at least one track index");
-
-                   juce::Array<te::AudioTrack*> members;
-                   for (auto& v : *list)
-                   {
-                       auto* t = s.getTrack ((int) v);
-                       if (t == nullptr)
-                           return CommandResult::failure ("No track at index " + v.toString());
-                       members.addIfNotAlreadyThere (t);
-                   }
+                   juce::Array<te::Track*> members;
+                   if (auto* list = a.get ("tracks").getArray())
+                        for (auto& v : *list)
+                        {
+                            auto* t = s.getTrack ((int) v);
+                            if (t == nullptr)
+                                return CommandResult::failure ("No track at index " + v.toString());
+                            members.addIfNotAlreadyThere (t);
+                        }
+                   if (auto* names = a.get ("groups").getArray())
+                        for (auto& v : *names)
+                        {
+                            auto* g = findGroup (s, v.toString());
+                            if (g == nullptr)
+                                return CommandResult::failure ("No group named '" + v.toString() + "'");
+                            members.addIfNotAlreadyThere (g);
+                        }
+                   if (members.isEmpty())
+                       return CommandResult::failure ("Give at least one track index in tracks, or one group name in groups");
 
                    auto& edit = s.getEdit();
                    auto folder = edit.insertNewFolderTrack (te::TrackInsertPoint (*members.getFirst(), true), nullptr, true);
@@ -190,13 +198,88 @@ void registerMixCommands (CommandApi& api)
                        return CommandResult::failure ("No group named '" + a.string ("group") + "'");
                    auto& edit = s.getEdit();
                    te::Track* preceding = g;
-                   for (auto* t : te::getAudioTracks (edit))
-                       if (t->getParentFolderTrack() == g)
-                       {
-                           edit.moveTrack (t, te::TrackInsertPoint (nullptr, preceding));
-                           preceding = t;
-                       }
+                   for (auto* t : g->getAllSubTracks (false))
+                   {
+                       edit.moveTrack (t, te::TrackInsertPoint (nullptr, preceding));
+                       preceding = t;
+                   }
                    edit.deleteTrack (g);
+                   return CommandResult::success();
+               } });
+
+    auto* catalog = &api.getCatalog();
+
+    api.add ({ "get_group_devices", "Lists the effects on a group track, in signal order.",
+               Schema::object ({ P { "group", "string", "Group name", true } }), false,
+               [] (Session& s, const Args& a)
+               {
+                   auto* g = findGroup (s, a.string ("group"));
+                   if (g == nullptr)
+                       return CommandResult::failure ("No group named '" + a.string ("group") + "'");
+                   juce::Array<juce::var> out;
+                   int i = 0;
+                   for (auto* p : g->pluginList)
+                       if (dynamic_cast<te::VolumeAndPanPlugin*> (p) == nullptr && dynamic_cast<te::LevelMeterPlugin*> (p) == nullptr)
+                           out.add (obj ({ { "index", i++ }, { "name", p->getName() }, { "enabled", p->isEnabled() } }));
+                   return CommandResult::success (out);
+               } });
+
+    api.add ({ "load_group_device", "Loads an effect (not an instrument) onto a group track, after its existing effects.",
+               Schema::object ({ P { "group", "string", "Group name", true },
+                                 P { "plugin", "string", "Plugin id from list_plugins, or its name", true } }), true,
+               [catalog] (Session& s, const Args& a)
+               {
+                   auto* g = findGroup (s, a.string ("group"));
+                   if (g == nullptr)
+                       return CommandResult::failure ("No group named '" + a.string ("group") + "'");
+                   auto entry = catalog->find (a.string ("plugin"));
+                   if (! entry.has_value())
+                       return CommandResult::failure ("No single plugin matches '" + a.string ("plugin") + "'. Use list_plugins to find its id.");
+                   if (entry->instrument)
+                       return CommandResult::failure ("'" + entry->name + "' is an instrument; groups only take effects");
+                   auto plugin = catalog->create (s.getEdit(), *entry);
+                   if (plugin == nullptr)
+                       return CommandResult::failure ("Could not create '" + entry->name + "'");
+
+                   auto& list = g->pluginList;
+                   int at = list.size();
+                   for (int i = 0; i < list.size(); ++i)
+                       if (dynamic_cast<te::VolumeAndPanPlugin*> (list[i]) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (list[i]) != nullptr)
+                       {
+                           at = i;
+                           break;
+                       }
+                   list.insertPlugin (plugin, at, nullptr);
+
+                   if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin.get()))
+                       if (ext->getAudioPluginInstance() == nullptr)
+                           return CommandResult::failure ("'" + entry->name + "' failed to load: " + ext->getLoadError());
+                   return CommandResult::success (obj ({ { "group", g->getName() }, { "device", plugin->getName() } }));
+               } });
+
+    api.add ({ "remove_group_device", "Removes an effect from a group track.",
+               Schema::object ({ P { "group", "string", "Group name", true },
+                                 P { "device", "string", "Device index (from get_group_devices) or name", true } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   auto* g = findGroup (s, a.string ("group"));
+                   if (g == nullptr)
+                       return CommandResult::failure ("No group named '" + a.string ("group") + "'");
+                   juce::Array<te::Plugin*> devices;
+                   for (auto* p : g->pluginList)
+                       if (dynamic_cast<te::VolumeAndPanPlugin*> (p) == nullptr && dynamic_cast<te::LevelMeterPlugin*> (p) == nullptr)
+                           devices.add (p);
+                   auto want = a.get ("device").toString();
+                   te::Plugin* d = nullptr;
+                   if (want.isNotEmpty() && want.containsOnly ("0123456789"))
+                       d = devices[want.getIntValue()];
+                   else
+                       for (auto* p : devices)
+                           if (p->getName().equalsIgnoreCase (want))
+                               d = p;
+                   if (d == nullptr)
+                       return CommandResult::failure ("No device '" + want + "' on group '" + g->getName() + "'");
+                   d->deleteFromParent();
                    return CommandResult::success();
                } });
 

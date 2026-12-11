@@ -110,6 +110,7 @@ void MainComponent::setArrangementFull (bool on)
     if (on && bottomMaximised)
         bottomMaximised = false, bottom.setMaximised (false);
     resized();
+    arrangement.fitAll();
     arrangement.grabKeyboardFocus();
 }
 

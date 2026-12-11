@@ -278,6 +278,16 @@ public:
             auto state = api.execute ("get_song_state").data["tracks"];
             expectEquals (state[0]["group"].toString(), juce::String ("Drums"));
             expect (! api.execute ("set_group", json (R"({"group": "Nope"})")).ok);
+            // Nesting and group effects
+            auto outer = api.execute ("create_group", json (R"({"name": "Bus", "groups": ["Drums"], "tracks": []})"));
+            expect (outer.ok, outer.error);
+            auto gd = api.execute ("load_group_device", json (R"({"group": "Bus", "plugin": "Compressor"})"));
+            expect (gd.ok, gd.error);
+            expectEquals (api.execute ("get_group_devices", json (R"({"group": "Bus"})")).data.size(), 1, "one group device");
+            expect (! api.execute ("load_group_device", json (R"({"group": "Bus", "plugin": "Four Osc Synth"})")).ok, "instrument refused");
+            expect (api.execute ("remove_group_device", json (R"({"group": "Bus", "device": 0})")).ok, "remove");
+            expectEquals (api.execute ("get_group_devices", json (R"({"group": "Bus"})")).data.size(), 0, "no group devices");
+            expect (api.execute ("ungroup", json (R"({"group": "Bus"})")).ok);
             expect (api.execute ("ungroup", json (R"({"group": "Drums"})")).ok);
             expectEquals (api.execute ("get_song_state").data["tracks"][0]["group"].toString(), juce::String());
 
