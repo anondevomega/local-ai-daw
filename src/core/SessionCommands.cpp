@@ -46,6 +46,97 @@ juce::String stateOf (te::Clip& c)
 
 void registerSessionCommands (CommandApi& api)
 {
+    api.add ({ "get_view", "Reports what the app window shows: active view (arrangement or session), visible beat range, zoom, track lane height, selection. Empty when running without a window.",
+               Schema::object ({}), false,
+               [] (Session& s, const Args&)
+               {
+                   auto v = s.getViewInfo();
+                   return CommandResult::success (v.isVoid() ? obj ({ { "window", false } }) : v);
+               } });
+
+    api.add ({ "export_audio", "Renders the song to a WAV file (all tracks with their plugins, master chain included) and returns the file path plus peak and RMS levels so a mix can be checked without listening.",
+               Schema::object ({ P { "path", "string", "Output .wav path (default: ~/Documents/Nova Exports/<song>.wav)" },
+                                 P { "start_beats", "number", "Start in beats (default 0)", false, range (0, 1e6) },
+                                 P { "length_beats", "number", "Length in beats (default: the whole song)", false, range (0.25, 1e6) },
+                                 P { "bit_depth", "integer", "16 or 24 (default 24)", false, range (16, 24) },
+                                 P { "tail_seconds", "number", "Extra seconds for reverb and delay tails (default 2)", false, range (0, 30) } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   auto& edit = s.getEdit();
+                   edit.getTransport().stop (false, false);
+
+                   auto startBeats = a.number ("start_beats", 0.0);
+                   auto lengthBeats = a.number ("length_beats", 0.0);
+                   if (lengthBeats <= 0.0)
+                       lengthBeats = s.secondsToBeats (edit.getLength().inSeconds()) - startBeats;
+                   if (lengthBeats <= 0.0)
+                       return CommandResult::failure ("The song is empty: nothing to export");
+
+                   auto start = s.beatsToSeconds (startBeats);
+                   auto end = s.beatsToSeconds (startBeats + lengthBeats);
+
+                   juce::File file (a.string ("path"));
+                   if (a.string ("path").isEmpty())
+                       file = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Nova Exports")
+                                  .getChildFile (juce::File::createLegalFileName (edit.getName().isNotEmpty() ? edit.getName() : "Nova song") + ".wav");
+                   if (! file.hasFileExtension ("wav"))
+                       file = file.withFileExtension ("wav");
+                   if (! file.getParentDirectory().createDirectory())
+                       return CommandResult::failure ("Cannot create " + file.getParentDirectory().getFullPathName());
+
+                   static juce::WavAudioFormat wav;
+                   te::Renderer::Parameters params (edit);
+                   params.destFile = file;
+                   params.audioFormat = &wav;
+                   params.bitDepth = a.integer ("bit_depth", 24) >= 24 ? 24 : 16;
+                   params.time = te::TimeRange (te::TimePosition::fromSeconds (start),
+                                                te::TimePosition::fromSeconds (end));
+                   params.endAllowance = te::TimeDuration::fromSeconds (a.number ("tail_seconds", 2.0));
+                   params.useMasterPlugins = true;
+                   params.checkNodesForAudio = false;
+
+                   std::atomic<float> progress { 0.0f };
+                   te::Renderer::RenderTask task ("Export", params, &progress, nullptr);
+                   if (task.errorMessage.isNotEmpty())
+                       return CommandResult::failure ("Render failed: " + task.errorMessage);
+                   while (task.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain) {}
+
+                   juce::File result = file;
+                   if (! result.existsAsFile())
+                       return CommandResult::failure ("The render produced no file" + (task.errorMessage.isNotEmpty() ? ": " + task.errorMessage : juce::String()));
+
+                   // Measure what came out.
+                   juce::AudioFormatManager fm;
+                   fm.registerBasicFormats();
+                   double peak = 0, sumSq = 0;
+                   juce::int64 samples = 0;
+                   double seconds = 0;
+                   if (std::unique_ptr<juce::AudioFormatReader> reader { fm.createReaderFor (result) })
+                   {
+                       seconds = (double) reader->lengthInSamples / reader->sampleRate;
+                       juce::AudioBuffer<float> buf ((int) reader->numChannels, 65536);
+                       for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += 65536)
+                       {
+                           auto n = (int) juce::jmin ((juce::int64) 65536, reader->lengthInSamples - pos);
+                           reader->read (&buf, 0, n, pos, true, true);
+                           for (int c = 0; c < buf.getNumChannels(); ++c)
+                           {
+                               auto* d = buf.getReadPointer (c);
+                               for (int i = 0; i < n; ++i)
+                               {
+                                   peak = juce::jmax (peak, (double) std::abs (d[i]));
+                                   sumSq += (double) d[i] * d[i];
+                               }
+                               samples += n;
+                           }
+                       }
+                   }
+                   auto rms = samples > 0 ? std::sqrt (sumSq / (double) samples) : 0.0;
+                   return CommandResult::success (obj ({ { "file", result.getFullPathName() }, { "seconds", seconds },
+                                                         { "peak_db", juce::Decibels::gainToDecibels (peak, -120.0) },
+                                                         { "rms_db", juce::Decibels::gainToDecibels (rms, -120.0) } }));
+               } });
+
     api.add ({ "get_scenes", "Shows the clip grid: every scene (row) and, per track, the clip in that slot with its state (empty, stopped, queued, playing).",
                Schema::object ({}), false,
                [] (Session& s, const Args&)

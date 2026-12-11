@@ -345,7 +345,18 @@ public:
             owner.setSelection (trackIndex, {});
             auto local = e.getPosition().translated (-viewX, -trackIndex * laneHeight);
 
-            if (muteRect().contains (local))
+            if (! compact() && (volRect().contains (local) || panRect().contains (local)))
+            {
+                auto* vp = track->getVolumePlugin();
+                bool isPan = panRect().contains (local);
+                if (e.mods.isAltDown())          // Option-click resets
+                {
+                    if (isPan) setPan (trackIndex, 0.0); else setVolume (trackIndex, 0.0);
+                    return;
+                }
+                hdrDrag = { trackIndex, isPan, vp == nullptr ? 0.0 : (isPan ? (double) vp->getPan() : (double) vp->getVolumeDb()) };
+            }
+            else if (muteRect().contains (local))
                 owner.api.execute ("set_track_mute", args ({ { "track", trackIndex }, { "mute", ! track->isMuted (false) } }));
             else if (soloRect().contains (local))
                 owner.api.execute ("set_track_solo", args ({ { "track", trackIndex }, { "solo", ! track->isSolo (false) } }));
@@ -413,6 +424,14 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (hdrDrag.track >= 0)
+        {
+            auto steps = (double) -e.getDistanceFromDragStartY();
+            if (hdrDrag.pan) setPan (hdrDrag.track, hdrDrag.start + steps * (e.mods.isShiftDown() ? 0.002 : 0.02));
+            else             setVolume (hdrDrag.track, hdrDrag.start + steps * (e.mods.isShiftDown() ? 0.05 : 0.25));
+            return;
+        }
+
         if (! drag.clip.isValid() || e.mods.isPopupMenu())
             return;
 
@@ -426,6 +445,8 @@ public:
 
     void mouseUp (const juce::MouseEvent&) override
     {
+        if (hdrDrag.track >= 0) { hdrDrag = {}; return; }
+
         if (drag.clip.isValid() && drag.moved)
         {
             auto [t, c] = owner.locateClip (drag.clip);
@@ -455,7 +476,12 @@ public:
 
         if (e.x - viewX < headerWidth)
         {
-            if (nameRect().contains (e.getPosition().translated (-viewX, -trackIndex * laneHeight)))
+            auto local = e.getPosition().translated (-viewX, -trackIndex * laneHeight);
+            if (! compact() && volRect().contains (local))
+                promptVolume (trackIndex);
+            else if (! compact() && panRect().contains (local))
+                setPan (trackIndex, 0.0);
+            else if (nameRect().contains (local))
                 renameTrack (trackIndex);
             return;
         }
@@ -482,6 +508,23 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
+        {
+            auto viewX = owner.viewport.getViewPositionX();
+            auto ti = e.y / laneHeight;
+            auto local = e.getPosition().translated (-viewX, -ti * laneHeight);
+            auto* tr = owner.session().getTrack (ti);
+            if (tr != nullptr && ! compact() && e.x - viewX < headerWidth && (volRect().contains (local) || panRect().contains (local)))
+            {
+                if (auto* vp = tr->getVolumePlugin())
+                {
+                    auto notches = (w.deltaY > 0 ? 1.0 : -1.0) * std::ceil (std::abs (w.deltaY) * 10.0);
+                    if (volRect().contains (local)) setVolume (ti, (double) vp->getVolumeDb() + notches * (e.mods.isShiftDown() ? 0.1 : 0.5));
+                    else                            setPan (ti, (double) vp->getPan() + notches * (e.mods.isShiftDown() ? 0.02 : 0.04));
+                }
+                return;
+            }
+        }
+
         if (e.mods.isAltDown())
             owner.setLaneHeight ((int) std::round (laneHeight * (w.deltaY > 0 ? 1.1 : 1.0 / 1.1)) + (w.deltaY > 0 ? 1 : -1), e.y);
         else if (e.mods.isCommandDown())
@@ -505,6 +548,30 @@ private:
     static bool compact()  { return laneHeight < 52; }
     static juce::Rectangle<int> nameRect()  { return compact() ? juce::Rectangle<int> { 12, (laneHeight - 18) / 2, headerWidth - 84, 18 } : juce::Rectangle<int> { 14, 8, headerWidth - 24, 20 }; }
     static juce::Rectangle<int> muteRect()  { return compact() ? juce::Rectangle<int> { headerWidth - 66, (laneHeight - 18) / 2, 26, 18 } : juce::Rectangle<int> { 14, laneHeight - 30, 24, 20 }; }
+    static juce::Rectangle<int> volRect()   { return { 72, laneHeight - 30, 58, 20 }; }
+    static juce::Rectangle<int> panRect()   { return { 134, laneHeight - 30, 50, 20 }; }
+
+    // Dragging a header's volume or pan (like the BPM box: drag up/down, Shift = fine).
+    struct HeaderDrag { int track = -1; bool pan = false; double start = 0.0; } hdrDrag;
+
+    static juce::String panText (double p)
+    {
+        auto n = juce::roundToInt (std::abs (p) * 50.0);
+        return n == 0 ? juce::String ("C") : (p < 0 ? "L" : "R") + juce::String (n);
+    }
+
+    void setVolume (int track, double db)
+    {
+        owner.api.execute ("set_track_volume", args ({ { "track", track }, { "volume_db", std::round (juce::jlimit (-70.0, 6.0, db) * 10.0) / 10.0 } }));
+        repaint();
+    }
+
+    void setPan (int track, double p)
+    {
+        owner.api.execute ("set_track_pan", args ({ { "track", track }, { "pan", std::round (juce::jlimit (-1.0, 1.0, p) * 50.0) / 50.0 } }));
+        repaint();
+    }
+
     static juce::Rectangle<int> soloRect()  { return compact() ? juce::Rectangle<int> { headerWidth - 36, (laneHeight - 18) / 2, 26, 18 } : juce::Rectangle<int> { 42, laneHeight - 30, 24, 20 }; }
 
     void grabOwnerFocus()   { owner.grabKeyboardFocus(); }
@@ -621,7 +688,7 @@ private:
                 instrumentName = d->getName();
         auto info = (instrumentName.isNotEmpty() ? instrumentName
                                                  : juce::String (Session::getKind (t) == TrackKind::midi ? "MIDI, no instrument" : "Audio"))
-                  + "   " + (vol != nullptr ? juce::Decibels::toString (vol->getVolumeDb(), 1) : juce::String());
+;
         if (! compact())
             g.drawText (info, local ({ 14, 28, headerWidth - 24, 14 }), juce::Justification::centredLeft, true);
 
@@ -636,6 +703,29 @@ private:
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
             g.drawText (label, b, juce::Justification::centred, false);
         };
+        if (! compact())
+        {
+            auto db = vol != nullptr ? (double) vol->getVolumeDb() : 0.0;
+            auto pan = vol != nullptr ? (double) vol->getPan() : 0.0;
+            auto vr = local (volRect()).toFloat(), pr = local (panRect()).toFloat();
+            for (auto b : { vr, pr })
+            {
+                g.setColour (Palette::background.withAlpha (0.75f));
+                g.fillRoundedRectangle (b, 3.0f);
+                g.setColour (Palette::outline);
+                g.drawRoundedRectangle (b, 3.0f, 1.0f);
+            }
+            // Level fill: -60 dB .. +6 dB across the box; pan fills from the centre.
+            g.setColour (Palette::trackColour (index).withAlpha (0.55f));
+            g.fillRoundedRectangle (vr.withWidth (vr.getWidth() * (float) juce::jlimit (0.0, 1.0, (db + 60.0) / 66.0)).reduced (1.0f), 2.0f);
+            auto mid = pr.getCentreX();
+            g.fillRect (juce::Rectangle<float> (pan < 0 ? mid + (float) pan * pr.getWidth() * 0.5f : mid, pr.getY() + 1.0f,
+                                                (float) std::abs (pan) * pr.getWidth() * 0.5f, pr.getHeight() - 2.0f));
+            g.setColour (Palette::text);
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.drawText (juce::String (db, 1) + " dB", vr, juce::Justification::centred, false);
+            g.drawText (panText (pan), pr, juce::Justification::centred, false);
+        }
         drawToggle (muteRect(), "M", t.isMuted (false), Palette::mute);
         drawToggle (soloRect(), "S", t.isSolo (false), Palette::solo);
     }
@@ -660,6 +750,23 @@ private:
         juce::PopupMenu m;
         m.addItem ("Delete clip", [this] { owner.deleteSelectedClip(); });
         m.showMenuAsync ({});
+    }
+
+    void promptVolume (int trackIndex)
+    {
+        auto* track = owner.session().getTrack (trackIndex);
+        if (track == nullptr || track->getVolumePlugin() == nullptr)
+            return;
+
+        auto* w = new juce::AlertWindow ("Track volume (dB)", {}, juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("db", juce::String (track->getVolumePlugin()->getVolumeDb(), 1));
+        w->addButton ("Set", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, trackIndex] (int result)
+        {
+            if (result == 1)
+                setVolume (trackIndex, w->getTextEditorContents ("db").getDoubleValue());
+        }), true);
     }
 
     void renameTrack (int trackIndex)
@@ -750,6 +857,20 @@ void ArrangementView::timerCallback()
 
     ruler->repaint();
     overview->repaint();
+
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("window", true);
+    o->setProperty ("view", viewName);
+    o->setProperty ("first_visible_beat", juce::jmax (0.0, xToBeats (viewport.getViewPositionX() + headerWidth)));
+    o->setProperty ("last_visible_beat", xToBeats (viewport.getViewPositionX() + viewport.getViewWidth()));
+    o->setProperty ("pixels_per_beat", pixelsPerBeat);
+    o->setProperty ("lane_height", laneHeight);
+    o->setProperty ("first_visible_track", viewport.getViewPositionY() / juce::jmax (1, laneHeight));
+    o->setProperty ("last_visible_track", (viewport.getViewPositionY() + viewport.getViewHeight()) / juce::jmax (1, laneHeight));
+    o->setProperty ("selected_track", selectedTrack);
+    o->setProperty ("selected_clips", selectedClips.size());
+    o->setProperty ("playhead_beats", playheadBeats());
+    session().setViewInfo (juce::var (o));
 }
 
 void ArrangementView::updateContentSize()

@@ -67,7 +67,12 @@ public:
     void addListener (Listener* l)      { listeners.add (l); }
     void removeListener (Listener* l)   { listeners.remove (l); }
 
+    /** What the UI is currently showing (visible range, zoom, active view); the UI publishes it, get_view reports it. */
+    void setViewInfo (juce::var v)      { viewInfo = std::move (v); }
+    juce::var getViewInfo() const       { return viewInfo; }
+
 private:
+    juce::var viewInfo;
     te::Engine& engine;
     std::unique_ptr<te::Edit> edit;
     juce::ListenerList<Listener> listeners;

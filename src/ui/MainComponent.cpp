@@ -117,6 +117,7 @@ void MainComponent::setArrangementFull (bool on)
 void MainComponent::setSessionShown (bool on)
 {
     sessionShown = on;
+    arrangement.viewName = on ? "session" : "arrangement";
     resized();
     (on ? static_cast<juce::Component&> (session) : static_cast<juce::Component&> (arrangement)).grabKeyboardFocus();
 }

@@ -301,6 +301,28 @@ public:
             expect (! api.execute ("set_sidechain", json (R"({"track": 1, "device": "Nope", "source_track": 0})")).ok);
         }
 
+        beginTest ("Export audio and view info");
+        {
+            api.execute ("new_song");
+            expect (api.execute ("get_view").ok);
+            expect (! api.execute ("export_audio").ok, "empty song refuses to export");
+            api.execute ("create_track", json (R"({"kind": "midi", "name": "Keys"})"));
+            expect (api.execute ("load_plugin", json (R"({"track": 0, "plugin": "Four Osc Synth"})")).ok);
+            expect (api.execute ("create_midi_clip", json (R"({"track": 0, "start_beats": 0, "length_beats": 4})")).ok);
+            expect (api.execute ("write_notes", json (R"({"track": 0, "clip": 0, "notes": [{"pitch": 60, "start": 0, "length": 2, "velocity": 100}]})")).ok);
+            auto out = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova-test-export.wav");
+            auto args = juce::JSON::parse ("{\"path\": \"" + out.getFullPathName().replace ("\\", "/") + "\", \"tail_seconds\": 0.5}");
+            auto r = api.execute ("export_audio", args);
+            expect (r.ok, r.error);
+            if (r.ok)
+            {
+                expect (out.existsAsFile());
+                expect ((double) r.data["seconds"] > 1.0, "rendered some audio length");
+                expect ((double) r.data["peak_db"] > -90.0, "the synth made sound");
+            }
+            out.deleteFile();
+        }
+
         beginTest ("Clip grid (session view)");
         {
             api.execute ("new_song");

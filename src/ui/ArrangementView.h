@@ -49,6 +49,10 @@ private:
     std::unique_ptr<Ruler> ruler;
     std::unique_ptr<Overview> overview;
     bool fitPending = true;
+
+public:
+    juce::String viewName = "arrangement";   // MainComponent sets this to "session" while the clip grid is shown
+private:
     std::unique_ptr<Lanes> lanes;
 
     double pixelsPerBeat = 28.0;
