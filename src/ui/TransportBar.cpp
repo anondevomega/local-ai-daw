@@ -12,7 +12,7 @@ static juce::var objWith (const char* key, juce::var value)
 
 TransportBar::TransportBar (CommandApi& a) : api (a)
 {
-    for (auto* b : { &playButton, &stopButton, &recordButton, &loopButton, &clickButton, &settingsButton, &lookButton })
+    for (auto* b : { &playButton, &stopButton, &recordButton, &loopButton, &clickButton, &settingsButton, &lookButton, &focusButton })
         addAndMakeVisible (b);
 
     playButton.onClick   = [this] { run ("play"); };
@@ -46,6 +46,8 @@ TransportBar::TransportBar (CommandApi& a) : api (a)
         run ("set_loop", juce::var (o));
     };
     settingsButton.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
+    focusButton.onClick = [this] { if (onFocus) onFocus(); };
+    focusButton.setTooltip ("Full-screen arrangement: hide the browser and bottom panel (Cmd+Shift+A, Esc to return)");
     lookButton.onClick = [this] { if (onAppearance) onAppearance(); };
     lookButton.setTooltip ("Change the background image, panel transparency and accent colour");
 
@@ -159,6 +161,8 @@ void TransportBar::resized()
     settingsButton.setBounds (r.removeFromRight (64));
     r.removeFromRight (6);
     lookButton.setBounds (r.removeFromRight (96));
+    r.removeFromRight (6);
+    focusButton.setBounds (r.removeFromRight (70));
 
     auto centre = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 420), r.getHeight());
     playButton.setBounds (centre.removeFromLeft (56));

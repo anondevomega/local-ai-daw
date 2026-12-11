@@ -27,6 +27,7 @@ MainComponent::MainComponent (CommandApi& a)
     };
     resizer.onDoubleClick = [this] { setBottomMaximised (true); };
     transport.onAudioSettings = [this] { showAudioSettings(); };
+    transport.onFocus = [this] { setArrangementFull (! arrangementFull); };
     transport.onAppearance = [this] { showAppearance(); };
     arrangement.onSelectionChanged = [this] { selectionChanged(); };
     arrangement.onPluginDropped = [this] (int track, const juce::String& id) { loadPlugin (id, track); };
@@ -96,6 +97,21 @@ void MainComponent::setBottomMaximised (bool on)
         arrangement.grabKeyboardFocus();
 }
 
+void MainComponent::setArrangementFull (bool on)
+{
+    arrangementFull = on;
+    if (on && bottomMaximised)
+        bottomMaximised = false, bottom.setMaximised (false);
+    resized();
+    arrangement.grabKeyboardFocus();
+}
+
+void MainComponent::toggleWindowFullScreen()
+{
+    if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
+        w->setFullScreen (! w->isFullScreen());
+}
+
 void MainComponent::showAppearance()
 {
     juce::DialogWindow::LaunchOptions o;
@@ -113,8 +129,21 @@ void MainComponent::resized()
     if (menuBar != nullptr)
         menuBar->setBounds (r.removeFromTop (24));
     transport.setBounds (r.removeFromTop (transportHeight));
-    browser.setBounds (r.removeFromLeft (browserWidth));
 
+    // Arrangement full screen: only the transport and the timeline stay.
+    browser.setVisible (! arrangementFull);
+    bottom.setVisible (! arrangementFull);
+
+    if (arrangementFull)
+    {
+        resizer.setVisible (false);
+        arrangement.setVisible (true);
+        arrangement.setBounds (r);
+        rebuildBackdrop();
+        return;
+    }
+
+    browser.setBounds (r.removeFromLeft (browserWidth));
     arrangement.setVisible (! bottomMaximised);
     resizer.setVisible (! bottomMaximised);
 
@@ -143,6 +172,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     if (key == juce::KeyPress::spaceKey)       { togglePlay(); return true; }
     if (cmd && shift && ch == 'f')             { setBottomMaximised (! bottomMaximised); return true; }
+    if (cmd && shift && ch == 'a')             { setArrangementFull (! arrangementFull); return true; }
+    if (key == juce::KeyPress::escapeKey && arrangementFull)  { setArrangementFull (false); return true; }
+    if (cmd && key.getModifiers().isCtrlDown() && ch == 'f')   { toggleWindowFullScreen(); return true; }
     if (key == juce::KeyPress::escapeKey && bottomMaximised)  { setBottomMaximised (false); return true; }
     if (cmd && ch == 'z')                      { api.execute (shift ? "redo" : "undo"); return true; }
     if (cmd && ch == 's')                      { saveSong (shift); return true; }
@@ -194,6 +226,10 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addItem ("Audio Track", [this] { addTrack ("audio"); });
             break;
         case 3:
+            m.addItem ("Arrangement Full Screen   (Cmd+Shift+A)", true, arrangementFull, [this] { setArrangementFull (! arrangementFull); });
+            m.addItem ("Piano Roll / Devices Full Screen   (Cmd+Shift+F)", true, bottomMaximised, [this] { setBottomMaximised (! bottomMaximised); });
+            m.addItem ("Window Full Screen   (Ctrl+Cmd+F)", [this] { toggleWindowFullScreen(); });
+            m.addSeparator();
             m.addItem ("Appearance...", [this] { showAppearance(); });
             m.addItem ("Audio and MIDI Settings...", [this] { showAudioSettings(); });
             m.addItem ("Scan Plugins...", [this] { showPluginScanner(); });
@@ -287,7 +323,7 @@ void MainComponent::showPluginScanner()
     struct ScannerContent : public juce::Component, private juce::Timer
     {
         ScannerContent (te::PluginManager& p, const juce::File& pedal, juce::PropertiesFile* props)
-            : pedalFile (pedal), list (p.pluginFormatManager, p.knownPluginList, pedal, props, true)
+            : knownList (p.knownPluginList), pedalFile (pedal), list (p.pluginFormatManager, p.knownPluginList, pedal, props, true)
         {
             startTimer (2000);
             addAndMakeVisible (intro);
@@ -306,6 +342,14 @@ void MainComponent::showPluginScanner()
                 addAndMakeVisible (b);
             }
 
+            addAndMakeVisible (retryButton);
+            retryButton.setTooltip ("Plugins that crashed or hung are skipped. This forgets them so the next scan tries them again.");
+            retryButton.onClick = [this]
+            {
+                knownList.clearBlacklistedFiles();
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Skipped plugins cleared",
+                                                        "Press Scan again to retry them. Ones that hang again are skipped after a minute.");
+            };
             addAndMakeVisible (list);
             list.setOptionsButtonText ("More options");
             setSize (760, 560);
@@ -321,6 +365,7 @@ void MainComponent::showPluginScanner()
                 b->setBounds (row.removeFromLeft (150));
                 row.removeFromLeft (8);
             }
+            retryButton.setBounds (row.removeFromRight (170));
             r.removeFromTop (10);
             list.setBounds (r);
         }
@@ -340,7 +385,10 @@ void MainComponent::showPluginScanner()
                 return;
             }
 
-            if (now - since > 60000)
+            // Shell plugins (Waves) load their whole catalogue and check licences, so they get far longer.
+            auto limit = current.containsIgnoreCase ("WaveShell") ? 300000u : 60000u;
+
+            if (now - since > limit)
             {
                 since = now;
               #if JUCE_MAC || JUCE_LINUX
@@ -349,6 +397,8 @@ void MainComponent::showPluginScanner()
             }
         }
 
+        juce::KnownPluginList& knownList;
+        juce::TextButton retryButton { "Retry skipped plugins" };
         juce::File pedalFile;
         juce::String lastPedal;
         juce::uint32 since = 0;

@@ -42,7 +42,7 @@ private:
     BottomPanel bottom;
     ResizeBar resizer;
     int devicesHeight = 170, notesHeight = 330;
-    bool bottomMaximised = false;
+    bool bottomMaximised = false, arrangementFull = false;
     std::unique_ptr<juce::MenuBarComponent> menuBar;
     std::unique_ptr<juce::FileChooser> chooser;
 
@@ -52,6 +52,8 @@ private:
     void rebuildBackdrop();
     void showAppearance();
     void setBottomMaximised (bool);
+    void setArrangementFull (bool);
+    void toggleWindowFullScreen();
     int getBottomHeight() const;
     void showAudioSettings();
     void newSong();
