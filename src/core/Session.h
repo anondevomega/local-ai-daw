@@ -39,7 +39,7 @@ public:
     static std::vector<te::Clip*> getClipsInOrder (te::ClipTrack&);
     static juce::String kindToString (TrackKind k)  { return k == TrackKind::midi ? "midi" : "audio"; }
 
-    struct ClipLocation { int track = -1, clip = -1; te::Clip* ptr = nullptr; };
+    struct ClipLocation { int track = -1, clip = -1; te::Clip* ptr = nullptr; int scene = -1; /* >= 0: a clip-grid clip in that scene */ };
     /** Finds a clip anywhere in the song by id; track and clip are the command API indexes. */
     ClipLocation findClip (te::EditItemID) const;
 

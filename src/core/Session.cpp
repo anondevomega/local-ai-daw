@@ -137,6 +137,11 @@ Session::ClipLocation Session::findClip (te::EditItemID id) const
         for (size_t c = 0; c < clips.size(); ++c)
             if (clips[c]->itemID == id)
                 return { t, (int) c, clips[c] };
+
+        auto slots = tracks.getUnchecked (t)->getClipSlotList().getClipSlots();
+        for (int i = 0; i < slots.size(); ++i)
+            if (auto* sc = slots.getUnchecked (i)->getClip(); sc != nullptr && sc->itemID == id)
+                return { t, 0, sc, i };
     }
     return {};
 }

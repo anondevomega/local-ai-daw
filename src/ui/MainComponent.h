@@ -2,6 +2,7 @@
 
 #include "core/CommandApi.h"
 #include "ArrangementView.h"
+#include "SessionView.h"
 #include "TransportBar.h"
 #include "BrowserPanel.h"
 #include "BottomPanel.h"
@@ -38,6 +39,8 @@ private:
     Theme theme;
     TransportBar transport;
     ArrangementView arrangement;
+    SessionView session;
+    bool sessionShown = false;
     BrowserPanel browser;
     BottomPanel bottom;
     ResizeBar resizer;
@@ -53,6 +56,7 @@ private:
     void showAppearance();
     void setBottomMaximised (bool);
     void setArrangementFull (bool);
+    void setSessionShown (bool);
     void toggleWindowFullScreen();
     int getBottomHeight() const;
     void showAudioSettings();

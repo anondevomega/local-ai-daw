@@ -85,6 +85,7 @@ if(NOVA_BUILD_APP)
         src/ui/Appearance.cpp
         src/ui/AppearanceDialog.cpp
         src/ui/ArrangementView.cpp
+        src/ui/SessionView.cpp
         src/ui/BottomPanel.cpp
         src/ui/BrowserPanel.cpp
         src/ui/DevicePanel.cpp

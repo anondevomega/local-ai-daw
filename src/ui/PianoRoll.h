@@ -101,6 +101,7 @@ private:
     void preview (int pitch, int velocity, bool hold = false);
     void revealNotes();
     void clampScroll();
+    juce::var withScene (juce::var);
     void zoomRows (int delta);
 };
 

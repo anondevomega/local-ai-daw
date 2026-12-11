@@ -8,13 +8,19 @@ namespace nova
 static constexpr int browserWidth = 230, devicePanelHeight = 160, transportHeight = 50;
 
 MainComponent::MainComponent (CommandApi& a)
-    : api (a), transport (a), arrangement (a), browser (a.getCatalog()), bottom (a)
+    : api (a), transport (a), arrangement (a), session (a), browser (a.getCatalog()), bottom (a)
 {
     setLookAndFeel (&theme);
     juce::LookAndFeel::setDefaultLookAndFeel (&theme);
 
     addAndMakeVisible (transport);
     addAndMakeVisible (arrangement);
+    addChildComponent (session);
+    session.onClipSelected = [this] (te::EditItemID id)
+    {
+        bottom.roll.setClip (id);
+        bottom.showTab (BottomPanel::Tab::notes, false);
+    };
     addAndMakeVisible (browser);
     addAndMakeVisible (bottom);
     bottom.onTabChanged = [this] { resized(); };
@@ -107,6 +113,13 @@ void MainComponent::setArrangementFull (bool on)
     arrangement.grabKeyboardFocus();
 }
 
+void MainComponent::setSessionShown (bool on)
+{
+    sessionShown = on;
+    resized();
+    (on ? static_cast<juce::Component&> (session) : static_cast<juce::Component&> (arrangement)).grabKeyboardFocus();
+}
+
 void MainComponent::toggleWindowFullScreen()
 {
     if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
@@ -140,6 +153,9 @@ void MainComponent::resized()
         resizer.setVisible (false);
         arrangement.setVisible (true);
         arrangement.setBounds (r);
+        session.setBounds (r);
+        session.setVisible (sessionShown);
+        arrangement.setVisible (! sessionShown);
         rebuildBackdrop();
         return;
     }
@@ -161,6 +177,10 @@ void MainComponent::resized()
         resizer.setBounds (r.removeFromBottom (7));
         arrangement.setBounds (r);
     }
+    // The Session view takes the arrangement's place.
+    session.setVisible (sessionShown && ! bottomMaximised);
+    session.setBounds (arrangement.getBounds());
+    arrangement.setVisible (! sessionShown && ! bottomMaximised);
     rebuildBackdrop();
 }
 
@@ -172,6 +192,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     auto ch = keyLetter (key);
 
     if (key == juce::KeyPress::spaceKey)       { togglePlay(); return true; }
+    if (key == juce::KeyPress::tabKey && ! cmd) { setSessionShown (! sessionShown); return true; }
     if (cmd && shift && ch == 'f')             { setBottomMaximised (! bottomMaximised); return true; }
     if (cmd && shift && ch == 'a')             { setArrangementFull (! arrangementFull); return true; }
     if (key == juce::KeyPress::escapeKey && arrangementFull)  { setArrangementFull (false); return true; }
@@ -227,6 +248,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addItem ("Audio Track", [this] { addTrack ("audio"); });
             break;
         case 3:
+            m.addItem ("Session / Arrangement   (Tab)", true, sessionShown, [this] { setSessionShown (! sessionShown); });
             m.addItem ("Arrangement Full Screen   (Cmd+Shift+A)", true, arrangementFull, [this] { setArrangementFull (! arrangementFull); });
             m.addItem ("Piano Roll / Devices Full Screen   (Cmd+Shift+F)", true, bottomMaximised, [this] { setBottomMaximised (! bottomMaximised); });
             m.addItem ("Window Full Screen   (Ctrl+Cmd+F)", [this] { toggleWindowFullScreen(); });

@@ -67,6 +67,14 @@ te::MidiClip* PianoRoll::getClip (int* trackIndex, int* clipIndex)
     return dynamic_cast<te::MidiClip*> (loc.ptr);
 }
 
+juce::var PianoRoll::withScene (juce::var a)
+{
+    // Clips in the clip grid are addressed by scene instead of by arrangement position.
+    if (auto scene = session().findClip (clipId).scene; scene >= 0)
+        a.getDynamicObject()->setProperty ("scene", scene);
+    return a;
+}
+
 te::AudioTrack* PianoRoll::getTrack()
 {
     return session().getTrack (session().findClip (clipId).track);
@@ -547,7 +555,7 @@ void PianoRoll::createNoteAt (double start, int pitch, double length)
         return;
 
     auto note = args ({ { "pitch", pitch }, { "start", start }, { "length", length }, { "velocity", 100 } });
-    auto r = api.execute ("write_notes", args ({ { "track", ti }, { "clip", ci }, { "notes", juce::Array<juce::var> { note } } }));
+    auto r = api.execute ("write_notes", withScene (args ({ { "track", ti }, { "clip", ci }, { "notes", juce::Array<juce::var> { note } } })));
 
     if (r.ok)
         if (auto* mc = getClip())
@@ -604,7 +612,7 @@ void PianoRoll::editSelected (double dBeats, int dPitch, double dLength)
     }
 
     if (! edits.isEmpty())
-        api.execute ("edit_notes", args ({ { "track", ti }, { "clip", ci }, { "edits", edits } }));
+        api.execute ("edit_notes", withScene (args ({ { "track", ti }, { "clip", ci }, { "edits", edits } })));
 }
 
 void PianoRoll::deleteSelected()
@@ -621,7 +629,7 @@ void PianoRoll::deleteSelected()
 
     selection.clear();
     if (! indexes.isEmpty())
-        api.execute ("delete_notes", args ({ { "track", ti }, { "clip", ci }, { "indexes", indexes } }));
+        api.execute ("delete_notes", withScene (args ({ { "track", ti }, { "clip", ci }, { "indexes", indexes } })));
     needsRepaint = true;
 }
 
@@ -656,7 +664,7 @@ void PianoRoll::duplicateSelected()
             copies.add (args ({ { "pitch", n->getNoteNumber() }, { "start", n->getStartBeat().inBeats() + offset },
                                 { "length", n->getLengthBeats().inBeats() }, { "velocity", n->getVelocity() } }));
 
-    if (! api.execute ("write_notes", args ({ { "track", ti }, { "clip", ci }, { "notes", copies } })).ok)
+    if (! api.execute ("write_notes", withScene (args ({ { "track", ti }, { "clip", ci }, { "notes", copies } }))).ok)
         return;
 
     selection.clear();
