@@ -1,3 +1,4 @@
+#include <unistd.h>
 #include "MainComponent.h"
 #include "AppearanceDialog.h"
 
@@ -283,14 +284,15 @@ void MainComponent::showPluginScanner()
     auto& pm = engine.getPluginManager();
     auto deadMansPedal = engine.getPropertyStorage().getAppPrefsFolder().getChildFile ("plugin-scan-in-progress.txt");
 
-    struct ScannerContent : public juce::Component
+    struct ScannerContent : public juce::Component, private juce::Timer
     {
         ScannerContent (te::PluginManager& p, const juce::File& pedal, juce::PropertiesFile* props)
-            : list (p.pluginFormatManager, p.knownPluginList, pedal, props, true)
+            : pedalFile (pedal), list (p.pluginFormatManager, p.knownPluginList, pedal, props, true)
         {
+            startTimer (2000);
             addAndMakeVisible (intro);
             intro.setText ("Scan once to add your plugins to the browser. Each plugin is tested in a separate "
-                           "process, so one that crashes is skipped instead of taking Nova down.",
+                           "process, so one that crashes or hangs for over a minute is skipped instead of taking Nova down.",
                            juce::dontSendNotification);
             intro.setColour (juce::Label::textColourId, Palette::textDim);
 
@@ -322,6 +324,34 @@ void MainComponent::showPluginScanner()
             r.removeFromTop (10);
             list.setBounds (r);
         }
+
+        // Watchdog: the scanner writes the plugin it is testing into the pedal file. If that stays the same for
+        // too long the plugin has hung (licence dialogs, shell plugins), so kill the scan helper process. The scan
+        // then treats the plugin as crashed, blacklists it and carries on with the next one.
+        void timerCallback() override
+        {
+            auto current = pedalFile.existsAsFile() ? pedalFile.loadFileAsString().trim() : juce::String();
+            auto now = juce::Time::getMillisecondCounter();
+
+            if (current.isEmpty() || current != lastPedal)
+            {
+                lastPedal = current;
+                since = now;
+                return;
+            }
+
+            if (now - since > 60000)
+            {
+                since = now;
+              #if JUCE_MAC || JUCE_LINUX
+                juce::ChildProcess().start ("pkill -KILL -P " + juce::String ((int) getpid()));
+              #endif
+            }
+        }
+
+        juce::File pedalFile;
+        juce::String lastPedal;
+        juce::uint32 since = 0;
 
         juce::Label intro;
         juce::OwnedArray<juce::TextButton> buttons;
