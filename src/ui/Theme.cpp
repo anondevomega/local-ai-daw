@@ -13,6 +13,10 @@ juce::Colour Palette::trackColour (int index)
 
 Theme::Theme()
 {
+   #if JUCE_MAC
+    // The system UI font (SF Pro) instead of the dated default, so text matches the rest of macOS.
+    setDefaultSansSerifTypefaceName (".AppleSystemUIFont");
+   #endif
     refresh();
 }
 
@@ -48,15 +52,16 @@ void Theme::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce
     if (down)              c = c.brighter (0.15f);
     else if (highlighted)  c = c.brighter (0.07f);
 
+    // Flat, softly rounded buttons with a faint hairline: calmer than boxed controls.
     g.setColour (c);
-    g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (Palette::outline);
-    g.drawRoundedRectangle (r, 4.0f, 1.0f);
+    g.fillRoundedRectangle (r, 7.0f);
+    g.setColour (juce::Colours::white.withAlpha (b.getToggleState() ? 0.0f : 0.06f));
+    g.drawRoundedRectangle (r, 7.0f, 1.0f);
 }
 
 juce::Font Theme::getTextButtonFont (juce::TextButton&, int buttonHeight)
 {
-    return juce::Font (juce::FontOptions (juce::jmin (14.0f, (float) buttonHeight * 0.55f)));
+    return juce::Font (juce::FontOptions (juce::jmin (13.5f, (float) buttonHeight * 0.52f), juce::Font::plain));
 }
 
 } // namespace nova

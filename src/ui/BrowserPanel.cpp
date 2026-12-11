@@ -155,9 +155,9 @@ void BrowserPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
         else
             tri.addTriangle (9.0f, h * 0.5f - 4.0f, 9.0f, h * 0.5f + 4.0f, 15.0f, h * 0.5f);
         g.fillPath (tri);
-        g.setColour (Palette::text);
-        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
-        g.drawText (r.title, 24, 0, w - 60, h, juce::Justification::centredLeft, true);
+        g.setColour (Palette::text.withAlpha (0.85f));
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.drawText (r.title.toUpperCase(), 24, 0, w - 60, h, juce::Justification::centredLeft, true);
         g.setColour (Palette::textDim);
         g.drawText (juce::String (r.count), w - 40, 0, 32, h, juce::Justification::centredRight);
         return;

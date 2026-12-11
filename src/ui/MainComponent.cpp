@@ -250,7 +250,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             return true;
         }
     }
-    if (key == juce::KeyPress::tabKey && ! cmd) { setSessionShown (! sessionShown); return true; }
+    // The Session (clip grid) view is switched off for now: it needs a full rework.
+    // if (key == juce::KeyPress::tabKey && ! cmd) { setSessionShown (! sessionShown); return true; }
     if (cmd && shift && ch == 'f')             { setBottomMaximised (! bottomMaximised); return true; }
     if (cmd && shift && ch == 'a')             { setArrangementFull (! arrangementFull); return true; }
     if (key == juce::KeyPress::escapeKey && arrangementFull)  { setArrangementFull (false); return true; }
@@ -306,7 +307,6 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
             m.addItem ("Audio Track", [this] { addTrack ("audio"); });
             break;
         case 3:
-            m.addItem ("Session / Arrangement   (Tab)", true, sessionShown, [this] { setSessionShown (! sessionShown); });
             m.addItem ("Arrangement Full Screen   (Cmd+Shift+A)", true, arrangementFull, [this] { setArrangementFull (! arrangementFull); });
             m.addItem ("Piano Roll / Devices Full Screen   (Cmd+Shift+F)", true, bottomMaximised, [this] { setBottomMaximised (! bottomMaximised); });
             m.addItem ("Window Full Screen   (Ctrl+Cmd+F)", [this] { toggleWindowFullScreen(); });
