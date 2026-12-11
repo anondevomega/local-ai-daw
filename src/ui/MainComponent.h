@@ -16,7 +16,8 @@ namespace nova
 class MainComponent : public juce::Component,
                       public juce::MenuBarModel,
                       public juce::DragAndDropContainer,
-                      private juce::ChangeListener
+                      private juce::ChangeListener,
+                      private juce::FocusChangeListener
 {
 public:
     explicit MainComponent (CommandApi&);
@@ -62,6 +63,7 @@ private:
     void setBottomMaximised (bool);
     void setArrangementFull (bool);
     void setSessionShown (bool);
+    void globalFocusChanged (juce::Component*) override;
     void toggleWindowFullScreen();
     int getBottomHeight() const;
     void showAudioSettings();

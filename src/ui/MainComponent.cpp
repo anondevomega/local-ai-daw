@@ -12,6 +12,7 @@ MainComponent::MainComponent (CommandApi& a)
 {
     setLookAndFeel (&theme);
     juce::LookAndFeel::setDefaultLookAndFeel (&theme);
+    juce::Desktop::getInstance().addFocusChangeListener (this);
 
     addAndMakeVisible (transport);
     addAndMakeVisible (arrangement);
@@ -59,6 +60,7 @@ MainComponent::MainComponent (CommandApi& a)
 
 MainComponent::~MainComponent()
 {
+    juce::Desktop::getInstance().removeFocusChangeListener (this);
     Appearance::get().removeChangeListener (this);
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (nullptr);
@@ -221,6 +223,24 @@ void MainComponent::resized()
     session.setBounds (arrangement.getBounds());
     arrangement.setVisible (! sessionShown && ! bottomMaximised);
     rebuildBackdrop();
+}
+
+// Space must always start and stop playback. Buttons and drop-downs would swallow it (a focused
+// button "clicks" on Space), so when one takes focus, hand focus straight back to the timeline.
+void MainComponent::globalFocusChanged (juce::Component* focused)
+{
+    if (focused == nullptr || ! isParentOf (focused))
+        return;
+
+    if (dynamic_cast<juce::Button*> (focused) != nullptr || dynamic_cast<juce::ComboBox*> (focused) != nullptr)
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe == nullptr)
+                return;
+            auto* f = juce::Component::getCurrentlyFocusedComponent();
+            if (f == nullptr || dynamic_cast<juce::Button*> (f) != nullptr || dynamic_cast<juce::ComboBox*> (f) != nullptr)
+                (safe->sessionShown ? static_cast<juce::Component&> (safe->session) : static_cast<juce::Component&> (safe->arrangement)).grabKeyboardFocus();
+        });
 }
 
 //==============================================================================
