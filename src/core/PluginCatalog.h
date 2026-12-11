@@ -10,6 +10,7 @@ struct PluginEntry
 {
     juce::String id;        // stable id: "builtin:<type>" or the plugin's identifier string
     juce::String name, vendor, format, category;
+    juce::String type, brand;   // what it is (EQ, Reverb...) and a tidy brand name; filled by the catalog
     bool instrument = false;
     juce::String xmlType;   // Tracktion plugin type to create
     juce::PluginDescription description;

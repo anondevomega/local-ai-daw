@@ -130,6 +130,10 @@ public:
             api.execute ("create_track", json (R"({"kind": "midi", "name": "Synth"})"));
             api.execute ("create_track", json (R"({"kind": "audio", "name": "Audio"})"));
 
+            auto eqs = api.execute ("list_plugins", json (R"({"type": "EQ"})"));
+            expect (eqs.ok && (int) eqs.data["total"] >= 1, "built-in EQ is typed EQ");
+            expect ((int) api.execute ("list_plugins", json (R"({"brand": "Nova built-in"})")).data["total"] >= 10, "built-ins have a brand");
+
             auto list = api.execute ("list_plugins", json (R"({"kind": "instrument"})"));
             expect (list.ok);
             expect ((int) list.data["total"] >= 2);

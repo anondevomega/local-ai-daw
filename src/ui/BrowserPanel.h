@@ -26,22 +26,29 @@ public:
 
 private:
     enum class Filter { all, instruments, effects };
+    enum class Group { type, brand, az };
+    struct Row { bool header = false; juce::String title; int count = 0; PluginEntry entry; };
 
     PluginCatalog& catalog;
     juce::TextEditor search;
     juce::TextButton allButton { "All" }, instrumentsButton { "Instruments" }, effectsButton { "Effects" },
-                     scanButton { "Scan plugins..." };
+                     scanButton { "Scan plugins..." },
+                     typeButton { "By type" }, brandButton { "By brand" }, azButton { "A-Z" };
     juce::ListBox list { {}, this };
-    std::vector<PluginEntry> visible;
+    std::vector<Row> visible;
+    Group group = Group::type;
+    juce::StringArray collapsed;   // group titles the user folded away
     Filter filter = Filter::all;
     int scannedCount = 0;
 
     void refresh();
     void setFilter (Filter);
+    void setGroup (Group);
 
     int getNumRows() override   { return (int) visible.size(); }
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override;
     void returnKeyPressed (int row) override;
     juce::var getDragSourceDescription (const juce::SparseSet<int>&) override;
     juce::String getTooltipForRow (int row) override;

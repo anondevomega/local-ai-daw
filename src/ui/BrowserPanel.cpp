@@ -1,5 +1,6 @@
 #include "BrowserPanel.h"
 #include "Appearance.h"
+#include "core/PluginClassifier.h"
 
 namespace nova
 {
@@ -19,6 +20,14 @@ BrowserPanel::BrowserPanel (PluginCatalog& c) : catalog (c)
     instrumentsButton.onClick = [this] { setFilter (Filter::instruments); };
     effectsButton.onClick = [this] { setFilter (Filter::effects); };
 
+    for (auto* b : { &typeButton, &brandButton, &azButton })
+        addAndMakeVisible (b);
+    typeButton.onClick = [this] { setGroup (Group::type); };
+    brandButton.onClick = [this] { setGroup (Group::brand); };
+    azButton.onClick = [this] { setGroup (Group::az); };
+    typeButton.setTooltip ("Group by what the plugin does: EQ, compressor, reverb, synth...");
+    brandButton.setTooltip ("Group by company");
+
     addAndMakeVisible (scanButton);
     scanButton.onClick = [this] { if (onScanPlugins) onScanPlugins(); };
 
@@ -28,7 +37,7 @@ BrowserPanel::BrowserPanel (PluginCatalog& c) : catalog (c)
     list.setMultipleSelectionEnabled (false);
 
     catalog.getKnownPluginList().addChangeListener (this);
-    setFilter (Filter::all);
+    setGroup (Group::type);
 }
 
 BrowserPanel::~BrowserPanel()
@@ -50,12 +59,22 @@ void BrowserPanel::setFilter (Filter f)
     refresh();
 }
 
+void BrowserPanel::setGroup (Group g)
+{
+    group = g;
+    typeButton.setToggleState (g == Group::type, juce::dontSendNotification);
+    brandButton.setToggleState (g == Group::brand, juce::dontSendNotification);
+    azButton.setToggleState (g == Group::az, juce::dontSendNotification);
+    refresh();
+}
+
 void BrowserPanel::refresh()
 {
     auto query = search.getText().trim();
     visible.clear();
     scannedCount = 0;
 
+    std::vector<PluginEntry> matches;
     for (auto& e : catalog.getEntries())
     {
         if (e.format != "Built-in")
@@ -63,9 +82,43 @@ void BrowserPanel::refresh()
         if (filter == Filter::instruments && ! e.instrument) continue;
         if (filter == Filter::effects && e.instrument) continue;
         if (query.isNotEmpty() && ! (e.name.containsIgnoreCase (query) || e.vendor.containsIgnoreCase (query)
-                                     || e.category.containsIgnoreCase (query)))
+                                     || e.category.containsIgnoreCase (query) || e.type.containsIgnoreCase (query)
+                                     || e.brand.containsIgnoreCase (query)))
             continue;
-        visible.push_back (e);
+        matches.push_back (e);
+    }
+
+    if (group == Group::az)
+    {
+        for (auto& e : matches)
+            visible.push_back ({ false, {}, 0, e });
+    }
+    else
+    {
+        auto keyOf = [this] (const PluginEntry& e) { return group == Group::type ? e.type : e.brand; };
+        juce::StringArray keys;
+        for (auto& e : matches)
+            keys.addIfNotAlreadyThere (keyOf (e));
+
+        if (group == Group::type)
+        {
+            auto order = [] (const juce::String& k) { auto i = PluginClassifier::allTypes().indexOf (k); return i < 0 ? 999 : i; };
+            std::stable_sort (keys.strings.begin(), keys.strings.end(), [&] (auto& x, auto& y) { return order (x) < order (y); });
+        }
+        else
+            keys.sortNatural();
+
+        for (auto& k : keys)
+        {
+            int n = 0;
+            for (auto& e : matches) if (keyOf (e) == k) ++n;
+            visible.push_back ({ true, k, n, {} });
+            if (query.isEmpty() && collapsed.contains (k))
+                continue;
+            for (auto& e : matches)
+                if (keyOf (e) == k)
+                    visible.push_back ({ false, {}, 0, e });
+        }
     }
 
     list.updateContent();
@@ -74,12 +127,43 @@ void BrowserPanel::refresh()
     repaint();
 }
 
+void BrowserPanel::listBoxItemClicked (int row, const juce::MouseEvent&)
+{
+    if (juce::isPositiveAndBelow (row, (int) visible.size()) && visible[(size_t) row].header)
+    {
+        auto& t = visible[(size_t) row].title;
+        if (collapsed.contains (t)) collapsed.removeString (t); else collapsed.add (t);
+        refresh();
+    }
+}
+
 void BrowserPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
 {
     if (! juce::isPositiveAndBelow (row, (int) visible.size()))
         return;
 
-    auto& e = visible[(size_t) row];
+    auto& r = visible[(size_t) row];
+
+    if (r.header)
+    {
+        g.setColour (Palette::panelRaised.withAlpha (0.8f));
+        g.fillRect (0, 1, w, h - 2);
+        g.setColour (Appearance::accent());
+        juce::Path tri;
+        if (! collapsed.contains (r.title) || search.getText().isNotEmpty())
+            tri.addTriangle (8.0f, h * 0.5f - 3.0f, 16.0f, h * 0.5f - 3.0f, 12.0f, h * 0.5f + 3.0f);
+        else
+            tri.addTriangle (9.0f, h * 0.5f - 4.0f, 9.0f, h * 0.5f + 4.0f, 15.0f, h * 0.5f);
+        g.fillPath (tri);
+        g.setColour (Palette::text);
+        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+        g.drawText (r.title, 24, 0, w - 60, h, juce::Justification::centredLeft, true);
+        g.setColour (Palette::textDim);
+        g.drawText (juce::String (r.count), w - 40, 0, 32, h, juce::Justification::centredRight);
+        return;
+    }
+
+    auto& e = r.entry;
 
     if (selected)
     {
@@ -96,7 +180,9 @@ void BrowserPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
 
     g.setColour (Palette::textDim);
     g.setFont (juce::FontOptions (10.5f));
-    auto detail = e.format == "Built-in" ? juce::String ("Built-in") : e.vendor + "  " + (e.format == "AudioUnit" ? "AU" : e.format);
+    auto fmt = e.format == "AudioUnit" ? juce::String ("AU") : e.format;
+    auto detail = e.format == "Built-in" ? juce::String ("Built-in  ") + e.type
+                : (group == Group::brand ? e.type : e.brand) + "  " + fmt;
     g.drawText (detail, 24, 18, w - 30, 13, juce::Justification::centredLeft, true);
 }
 
@@ -107,19 +193,19 @@ void BrowserPanel::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
 
 void BrowserPanel::returnKeyPressed (int row)
 {
-    if (juce::isPositiveAndBelow (row, (int) visible.size()) && onLoad)
-        onLoad (visible[(size_t) row]);
+    if (juce::isPositiveAndBelow (row, (int) visible.size()) && ! visible[(size_t) row].header && onLoad)
+        onLoad (visible[(size_t) row].entry);
 }
 
 juce::var BrowserPanel::getDragSourceDescription (const juce::SparseSet<int>& rows)
 {
     auto row = rows.isEmpty() ? -1 : rows[0];
-    return juce::isPositiveAndBelow (row, (int) visible.size()) ? juce::var (dragPrefix + visible[(size_t) row].id) : juce::var();
+    return juce::isPositiveAndBelow (row, (int) visible.size()) && ! visible[(size_t) row].header ? juce::var (dragPrefix + visible[(size_t) row].entry.id) : juce::var();
 }
 
 juce::String BrowserPanel::getTooltipForRow (int row)
 {
-    return juce::isPositiveAndBelow (row, (int) visible.size()) ? visible[(size_t) row].category : juce::String();
+    return juce::isPositiveAndBelow (row, (int) visible.size()) && ! visible[(size_t) row].header ? visible[(size_t) row].entry.type + (visible[(size_t) row].entry.category.isNotEmpty() ? " (" + visible[(size_t) row].entry.category + ")" : juce::String()) : juce::String();
 }
 
 void BrowserPanel::paint (juce::Graphics& g)
@@ -155,6 +241,15 @@ void BrowserPanel::resized()
     instrumentsButton.setBounds (filters.removeFromLeft (w + 4));
     filters.removeFromLeft (3);
     effectsButton.setBounds (filters);
+
+    r.removeFromTop (4);
+    auto groups = r.removeFromTop (22);
+    auto gw = groups.getWidth() / 3;
+    typeButton.setBounds (groups.removeFromLeft (gw - 2));
+    groups.removeFromLeft (3);
+    brandButton.setBounds (groups.removeFromLeft (gw - 2));
+    groups.removeFromLeft (3);
+    azButton.setBounds (groups);
 
     r.removeFromTop (6);
     scanButton.setBounds (r.removeFromBottom (28).withTrimmedBottom (4));

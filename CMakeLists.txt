@@ -45,7 +45,8 @@ set(NOVA_CORE_SOURCES
     src/core/SessionCommands.cpp
     src/core/PluginCatalog.cpp
     src/core/ControlServer.cpp
-    src/core/PluginScanService.cpp)
+    src/core/PluginScanService.cpp
+    src/core/PluginClassifier.cpp)
 
 function(nova_configure target)
     target_include_directories(${target} PRIVATE src)

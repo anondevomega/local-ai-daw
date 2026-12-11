@@ -1,4 +1,5 @@
 #include "PluginCatalog.h"
+#include "PluginClassifier.h"
 
 namespace nova
 {
@@ -12,6 +13,8 @@ juce::var PluginEntry::toVar() const
     o->setProperty ("kind", instrument ? "instrument" : "effect");
     if (category.isNotEmpty())
         o->setProperty ("category", category);
+    o->setProperty ("type", type);
+    o->setProperty ("brand", brand);
     return juce::var (o);
 }
 
@@ -70,6 +73,13 @@ std::vector<PluginEntry> PluginCatalog::getEntries() const
     });
 
     entries.insert (entries.end(), scanned.begin(), scanned.end());
+
+    for (auto& e : entries)
+    {
+        e.type = e.format == "Built-in" ? (e.category == "Dynamics" ? "Compressor" : e.category == "Synth" || e.category == "Sampler" ? e.category : e.category)
+                                        : PluginClassifier::classify (e.name, e.vendor, e.category, e.instrument);
+        e.brand = e.format == "Built-in" ? juce::String ("Nova built-in") : PluginClassifier::tidyBrand (e.vendor, e.name);
+    }
     return entries;
 }
 

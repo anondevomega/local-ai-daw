@@ -389,6 +389,10 @@ public:
             owner.setSelection (trackIndex, hit != nullptr ? hit->itemID : te::EditItemID());
         }
 
+        // Like Ableton: a click anywhere in the lanes moves the play position, so Space starts from there.
+        if (! e.mods.isPopupMenu())
+            owner.api.execute ("set_position", args ({ { "beats", juce::jmax (0.0, std::round (owner.xToBeats (e.x) * 4.0) / 4.0) } }));
+
         if (hit != nullptr)
         {
             drag.clip = hit->itemID;

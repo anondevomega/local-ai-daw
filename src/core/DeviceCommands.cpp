@@ -137,6 +137,8 @@ void registerDeviceCommands (CommandApi& api)
                Schema::object ({ P { "query", "string", "Text to match in name, vendor or category (optional)" },
                                  P { "kind", "string", "instrument, effect or any (default any)",
                                      false, obj ({ { "enum", juce::Array<juce::var> { "instrument", "effect", "any" } } }) },
+                                 P { "type", "string", "Type: Synth, Keys, Strings, Drums, Sampler, EQ, Compressor, Limiter, Sidechain, Reverb, Delay, Saturation, Filter, Modulation, Pitch, Utility, Other (optional)" },
+                                 P { "brand", "string", "Brand/vendor, e.g. Arturia, u-he, FabFilter (optional)" },
                                  P { "limit", "integer", "Max results, default 100", false, range (1, 1000) } }), false,
                [catalog] (Session&, const Args& a)
                {
@@ -150,8 +152,10 @@ void registerDeviceCommands (CommandApi& api)
                    {
                        if (kind == "instrument" && ! e.instrument) continue;
                        if (kind == "effect" && e.instrument) continue;
+                       if (a.string ("type").isNotEmpty() && ! e.type.equalsIgnoreCase (a.string ("type"))) continue;
+                       if (a.string ("brand").isNotEmpty() && ! e.brand.containsIgnoreCase (a.string ("brand"))) continue;
                        if (query.isNotEmpty() && ! (e.name.containsIgnoreCase (query) || e.vendor.containsIgnoreCase (query)
-                                                    || e.category.containsIgnoreCase (query)))
+                                                    || e.category.containsIgnoreCase (query) || e.type.containsIgnoreCase (query) || e.brand.containsIgnoreCase (query)))
                            continue;
                        ++total;
                        if (out.size() < limit)
