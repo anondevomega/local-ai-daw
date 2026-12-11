@@ -41,6 +41,9 @@ public:
     TransportBar (CommandApi&);
 
     std::function<void()> onAudioSettings, onAppearance, onFocus;
+    /** Called when the computer-keyboard-as-MIDI option is toggled from the MIDI menu. */
+    std::function<void()> onToggleComputerKeyboard;
+    std::function<bool()> isComputerKeyboardOn;
 
     void resized() override;
     void paint (juce::Graphics&) override;
@@ -52,10 +55,11 @@ private:
 
     juce::TextButton playButton { "Play" }, stopButton { "Stop" }, recordButton { "Rec" },
                      loopButton { "Loop" }, clickButton { "Click" }, settingsButton { "Audio" },
-                     lookButton { "Appearance" }, focusButton { "Focus" };
+                     lookButton { "Appearance" }, focusButton { "Focus" }, midiButton { "MIDI" };
     DragNumberLabel tempoLabel;
     juce::Label sigLabel, positionLabel, tempoCaption, sigCaption;
 
+    int portTicks = 0;
     void timerCallback() override;
     void refresh();
     void run (const juce::String& name, const juce::var& args = {});

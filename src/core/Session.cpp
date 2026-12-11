@@ -170,28 +170,106 @@ int Session::getInsertIndex (te::AudioTrack& t, bool instrument)
     return list.size();
 }
 
+static const char* keyboardDeviceName = "Nova Keyboard";
+
 void Session::setLiveMidiTrack (te::AudioTrack* track)
 {
-    for (auto& midiIn : engine.getDeviceManager().getMidiInDevices())
+    liveTrack = track;
+    auto& dm = engine.getDeviceManager();
+
+    // Nova's own virtual port, fed by the computer keyboard.
+    bool hasKeyboard = false;
+    for (auto& d : dm.getMidiInDevices())
+        hasKeyboard = hasKeyboard || d->getName() == keyboardDeviceName;
+    if (! hasKeyboard)
+        [[maybe_unused]] auto r = dm.createVirtualMidiDevice (keyboardDeviceName);
+
+    for (auto& midiIn : dm.getMidiInDevices())
     {
         midiIn->setMonitorMode (te::InputDevice::MonitorMode::automatic);
-        midiIn->setEnabled (true);
+        if (midiIn->getName() == keyboardDeviceName)
+            midiIn->setEnabled (true);
+        else if (midiIn->getDeviceType() == te::InputDevice::physicalMidiDevice && ! userDisabledMidi.contains (midiIn->getName()))
+            midiIn->setEnabled (true);
     }
 
     for (auto* instance : edit->getAllInputDevices())
     {
-        if (instance->getInputDevice().getDeviceType() != te::InputDevice::physicalMidiDevice)
+        auto type = instance->getInputDevice().getDeviceType();
+        if (type != te::InputDevice::physicalMidiDevice && type != te::InputDevice::virtualMidiDevice)
             continue;
 
         for (auto target : instance->getTargets())
             if (track == nullptr || target != track->itemID)
+            {
+                instance->setRecordingEnabled (target, false);
                 [[maybe_unused]] auto r = instance->removeTarget (target, nullptr);
+            }
 
-        if (track != nullptr && ! instance->getTargets().contains (track->itemID))
-            [[maybe_unused]] auto r = instance->setTarget (track->itemID, false, nullptr, 0);
+        if (track != nullptr)
+        {
+            if (! instance->getTargets().contains (track->itemID))
+                [[maybe_unused]] auto r = instance->setTarget (track->itemID, false, nullptr, 0);
+            // Armed: pressing Record captures what is played into a clip on this track.
+            instance->setRecordingEnabled (track->itemID, true);
+        }
     }
 
     edit->restartPlayback();
+}
+
+void Session::sendKeyboardNote (int note, int velocity)
+{
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+        if (d->getName() == keyboardDeviceName)
+            if (auto* v = dynamic_cast<te::VirtualMidiInputDevice*> (d.get()))
+            {
+                auto msg = velocity > 0 ? juce::MidiMessage::noteOn (1, juce::jlimit (0, 127, note), (juce::uint8) juce::jlimit (1, 127, velocity))
+                                        : juce::MidiMessage::noteOff (1, juce::jlimit (0, 127, note));
+                msg.setTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001);
+                v->handleIncomingMidiMessage (msg, te::MPESourceID {});
+                return;
+            }
+}
+
+void Session::refreshMidiPorts()
+{
+    auto count = juce::MidiInput::getAvailableDevices().size();
+    if (knownMidiPorts >= 0 && count != knownMidiPorts)
+    {
+        engine.getDeviceManager().rescanMidiDeviceList();
+        setLiveMidiTrack (liveTrack);
+    }
+    knownMidiPorts = count;
+}
+
+juce::var Session::describeMidiInputs() const
+{
+    juce::Array<juce::var> out;
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("name", d->getName());
+        o->setProperty ("enabled", d->isEnabled());
+        o->setProperty ("kind", d->getDeviceType() == te::InputDevice::physicalMidiDevice ? "port"
+                                : d->getName() == keyboardDeviceName ? "computer keyboard" : "virtual");
+        out.add (juce::var (o));
+    }
+    return out;
+}
+
+bool Session::setMidiInputEnabled (const juce::String& name, bool enabled)
+{
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+        if (d->getName().equalsIgnoreCase (name))
+        {
+            d->setEnabled (enabled);
+            if (enabled) userDisabledMidi.removeString (d->getName());
+            else         userDisabledMidi.addIfNotAlreadyThere (d->getName());
+            edit->restartPlayback();
+            return true;
+        }
+    return false;
 }
 
 //==============================================================================

@@ -12,7 +12,7 @@ static juce::var objWith (const char* key, juce::var value)
 
 TransportBar::TransportBar (CommandApi& a) : api (a)
 {
-    for (auto* b : { &playButton, &stopButton, &recordButton, &loopButton, &clickButton, &settingsButton, &lookButton, &focusButton })
+    for (auto* b : { &playButton, &stopButton, &recordButton, &loopButton, &clickButton, &settingsButton, &lookButton, &focusButton, &midiButton })
         addAndMakeVisible (b);
 
     playButton.onClick   = [this] { run ("play"); };
@@ -52,6 +52,31 @@ TransportBar::TransportBar (CommandApi& a) : api (a)
     lookButton.setTooltip ("Change the background image, panel transparency and accent colour");
 
     recordButton.setColour (juce::TextButton::buttonOnColourId, Palette::record);
+    midiButton.setTooltip ("MIDI keyboards and controllers: choose inputs, or play with the computer keyboard (M)");
+    midiButton.onClick = [this]
+    {
+        auto& s = api.getSession();
+        s.refreshMidiPorts();
+        juce::PopupMenu m;
+        m.addSectionHeader ("MIDI inputs (the selected MIDI track is armed)");
+        int ports = 0;
+        auto devices = s.describeMidiInputs();
+        if (auto* list = devices.getArray())
+            for (auto& d : *list)
+                if (d.getProperty ("kind", {}).toString() == "port")
+                {
+                    ++ports;
+                    auto name = d.getProperty ("name", {}).toString();
+                    bool on = (bool) d.getProperty ("enabled", false);
+                    m.addItem (name, true, on, [this, name, on] { api.getSession().setMidiInputEnabled (name, ! on); });
+                }
+        if (ports == 0)
+            m.addItem ("No MIDI keyboard found. Plug one in, it shows up here.", false, false, nullptr);
+        m.addSeparator();
+        m.addItem ("Computer keyboard as MIDI   (M)", true, isComputerKeyboardOn && isComputerKeyboardOn(),
+                   [this] { if (onToggleComputerKeyboard) onToggleComputerKeyboard(); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midiButton));
+    };
 
     auto setupValue = [this] (juce::Label& l)
     {
@@ -146,6 +171,9 @@ void TransportBar::refresh()
 
 void TransportBar::timerCallback()
 {
+    if (++portTicks % 60 == 0)
+        api.getSession().refreshMidiPorts();   // hot-plug: keyboards appear without restarting
+
     refresh();
 }
 
@@ -169,6 +197,8 @@ void TransportBar::resized()
     clickButton.setBounds (r.removeFromLeft (52));
 
     settingsButton.setBounds (r.removeFromRight (64));
+    r.removeFromRight (6);
+    midiButton.setBounds (r.removeFromRight (56));
     r.removeFromRight (6);
     lookButton.setBounds (r.removeFromRight (96));
     r.removeFromRight (6);

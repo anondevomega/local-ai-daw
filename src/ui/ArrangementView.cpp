@@ -1093,6 +1093,9 @@ bool ArrangementView::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (computerKeyboardActive && ! key.getModifiers().isCommandDown())
+        return false;   // let the window turn letters into notes
+
     auto cmd = key.getModifiers().isCommandDown();
     // Match by key code so Cmd/Ctrl combinations work whatever character they produce.
     auto ch = keyLetter (key);

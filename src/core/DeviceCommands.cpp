@@ -132,6 +132,30 @@ void registerDeviceCommands (CommandApi& api)
                Schema::object ({}), false,
                [&api] (Session&, const Args&) { api.getScanService().cancel(); return CommandResult::success(); } });
 
+    api.add ({ "list_midi_inputs", "Lists MIDI input ports (keyboards, controllers) with whether each is on. The selected MIDI track plays from every enabled port.",
+               Schema::object ({}), false,
+               [] (Session& s, const Args&) { s.refreshMidiPorts(); return CommandResult::success (s.describeMidiInputs()); } });
+
+    api.add ({ "set_midi_input", "Turns a MIDI input port on or off by name (see list_midi_inputs).",
+               Schema::object ({ P { "name", "string", "Port name", true }, P { "enabled", "boolean", "true = on", true } }), false,
+               [] (Session& s, const Args& a)
+               {
+                   if (! s.setMidiInputEnabled (a.string ("name"), a.boolean ("enabled", true)))
+                       return CommandResult::failure ("No MIDI input named '" + a.string ("name") + "'. Use list_midi_inputs.");
+                   return CommandResult::success (s.describeMidiInputs());
+               } });
+
+    api.add ({ "play_note", "Plays a note on the selected live MIDI track through its instrument, as if from a keyboard. velocity 0 releases it.",
+               Schema::object ({ P { "note", "integer", "MIDI note 0-127 (60 = middle C)", true, range (0, 127) },
+                                 P { "velocity", "integer", "1-127 to press, 0 to release", false, range (0, 127) } }), false,
+               [] (Session& s, const Args& a)
+               {
+                   if (s.getLiveMidiTrack() == nullptr)
+                       return CommandResult::failure ("No live MIDI track: select a MIDI track first");
+                   s.sendKeyboardNote (a.integer ("note", 60), a.integer ("velocity", 100));
+                   return CommandResult::success();
+               } });
+
     api.add ({ "list_plugins",
                "Lists instruments and effects you can load: built-ins plus every scanned VST3 and Audio Unit. Filter by text and kind.",
                Schema::object ({ P { "query", "string", "Text to match in name, vendor or category (optional)" },

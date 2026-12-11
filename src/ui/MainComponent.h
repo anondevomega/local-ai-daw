@@ -25,6 +25,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isDown) override;
 
     // MenuBarModel
     juce::StringArray getMenuBarNames() override;
@@ -41,6 +42,10 @@ private:
     ArrangementView arrangement;
     SessionView session;
     bool sessionShown = false;
+    bool computerKeys = false;
+    int keyOctave = 4;
+    std::map<int, int> heldKeys;   // key char -> MIDI note currently sounding
+    void setComputerKeyboard (bool);
     BrowserPanel browser;
     BottomPanel bottom;
     ResizeBar resizer;

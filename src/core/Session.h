@@ -52,6 +52,15 @@ public:
     /** Routes all MIDI inputs to this track with monitoring, so a keyboard plays its
         instrument. Pass nullptr to disconnect. Like auto-arm in other DAWs. */
     void setLiveMidiTrack (te::AudioTrack*);
+    te::AudioTrack* getLiveMidiTrack() const    { return liveTrack; }
+
+    /** Plays a note on the live track from the computer keyboard (velocity 0 = note off). */
+    void sendKeyboardNote (int note, int velocity);
+    /** Re-reads the list of MIDI ports when something was plugged in or removed. Cheap; call from a timer. */
+    void refreshMidiPorts();
+    /** Names, enabled state and whether each is a real port or Nova's computer keyboard. */
+    juce::var describeMidiInputs() const;
+    bool setMidiInputEnabled (const juce::String& name, bool enabled);
 
     /** Seconds per beat helpers, using the song's tempo map. */
     double beatsToSeconds (double beats) const;
@@ -72,6 +81,9 @@ public:
     juce::var getViewInfo() const       { return viewInfo; }
 
 private:
+    te::AudioTrack* liveTrack = nullptr;
+    juce::StringArray userDisabledMidi;
+    int knownMidiPorts = -1;
     juce::var viewInfo;
     te::Engine& engine;
     std::unique_ptr<te::Edit> edit;

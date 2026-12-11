@@ -323,6 +323,19 @@ public:
             out.deleteFile();
         }
 
+        beginTest ("MIDI inputs");
+        {
+            api.execute ("new_song");
+            expect (api.execute ("list_midi_inputs").ok);
+            expect (! api.execute ("set_midi_input", json (R"({"name": "No such keyboard", "enabled": true})")).ok);
+            expect (! api.execute ("play_note", json (R"({"note": 60})")).ok, "no live track yet");
+            api.execute ("create_track", json (R"({"kind": "midi"})"));
+            api.getSession().setLiveMidiTrack (api.getSession().getTrack (0));
+            expect (api.execute ("play_note", json (R"({"note": 60, "velocity": 90})")).ok);
+            expect (api.execute ("play_note", json (R"({"note": 60, "velocity": 0})")).ok);
+            api.getSession().setLiveMidiTrack (nullptr);
+        }
+
         beginTest ("Clip grid (session view)");
         {
             api.execute ("new_song");

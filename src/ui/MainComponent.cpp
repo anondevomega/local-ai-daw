@@ -36,6 +36,8 @@ MainComponent::MainComponent (CommandApi& a)
     transport.onAudioSettings = [this] { showAudioSettings(); };
     transport.onFocus = [this] { setArrangementFull (! arrangementFull); };
     transport.onAppearance = [this] { showAppearance(); };
+    transport.onToggleComputerKeyboard = [this] { setComputerKeyboard (! computerKeys); };
+    transport.isComputerKeyboardOn = [this] { return computerKeys; };
     arrangement.onSelectionChanged = [this] { selectionChanged(); };
     arrangement.onPluginDropped = [this] (int track, const juce::String& id) { loadPlugin (id, track); };
     browser.onLoad = [this] (const PluginEntry& e) { loadPlugin (e.id, -2); };
@@ -122,6 +124,41 @@ void MainComponent::setSessionShown (bool on)
     (on ? static_cast<juce::Component&> (session) : static_cast<juce::Component&> (arrangement)).grabKeyboardFocus();
 }
 
+// Ableton's computer-keyboard MIDI: A W S E D F T G Y H U J K = one octave from C, Z / X change octave.
+static int keyToSemitone (int ch)
+{
+    static const juce::String keys = "awsedftgyhujkolp";
+    auto i = keys.indexOfChar ((juce::juce_wchar) ch);
+    return i;
+}
+
+void MainComponent::setComputerKeyboard (bool on)
+{
+    if (! on)
+        for (auto& [k, note] : heldKeys)
+            api.getSession().sendKeyboardNote (note, 0);
+    heldKeys.clear();
+    computerKeys = on;
+    ArrangementView::computerKeyboardActive = on;
+}
+
+bool MainComponent::keyStateChanged (bool)
+{
+    bool used = false;
+    for (auto it = heldKeys.begin(); it != heldKeys.end();)
+    {
+        if (! juce::KeyPress::isKeyCurrentlyDown (it->first))
+        {
+            api.getSession().sendKeyboardNote (it->second, 0);
+            it = heldKeys.erase (it);
+            used = true;
+        }
+        else
+            ++it;
+    }
+    return used;
+}
+
 void MainComponent::toggleWindowFullScreen()
 {
     if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
@@ -194,6 +231,25 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     auto ch = keyLetter (key);
 
     if (key == juce::KeyPress::spaceKey)       { togglePlay(); return true; }
+
+    if (! cmd && ! shift && ch == 'm')         { setComputerKeyboard (! computerKeys); return true; }
+    if (computerKeys && ! cmd && ! key.getModifiers().isAltDown())
+    {
+        if (ch == 'z') { keyOctave = juce::jmax (0, keyOctave - 1); return true; }
+        if (ch == 'x') { keyOctave = juce::jmin (8, keyOctave + 1); return true; }
+        auto semis = keyToSemitone (ch);
+        if (semis >= 0)
+        {
+            auto code = (int) juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) ch);
+            if (heldKeys.find (code) == heldKeys.end())
+            {
+                auto note = juce::jlimit (0, 127, (keyOctave + 1) * 12 + semis);
+                heldKeys[code] = note;
+                api.getSession().sendKeyboardNote (note, 100);
+            }
+            return true;
+        }
+    }
     if (key == juce::KeyPress::tabKey && ! cmd) { setSessionShown (! sessionShown); return true; }
     if (cmd && shift && ch == 'f')             { setBottomMaximised (! bottomMaximised); return true; }
     if (cmd && shift && ch == 'a')             { setArrangementFull (! arrangementFull); return true; }

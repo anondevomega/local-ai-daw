@@ -34,6 +34,8 @@ public:
     static constexpr int headerWidth = 190, rulerHeight = 26, overviewHeight = 34, defaultLaneHeight = 72;
     /** Height of a track lane; shrinks when the whole song is fitted on screen. */
     static inline int laneHeight = defaultLaneHeight;
+    /** True while the computer keyboard plays notes, so letters are not shortcuts. */
+    static inline bool computerKeyboardActive = false;
 
     /** Fits the whole song across the width and every track into the height. */
     void fitAll();
