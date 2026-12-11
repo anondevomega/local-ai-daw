@@ -45,6 +45,7 @@ private:
     double pixelsPerBeat = 28.0;
     int selectedTrack = -1;
     te::EditItemID selectedClip;
+    juce::Array<te::EditItemID> selectedClips;   // everything highlighted; selectedClip is the one last clicked
     bool needsUpdate = true;
     juce::ValueTree watchedState;
 
@@ -59,6 +60,12 @@ private:
     void setZoom (double newPixelsPerBeat, int anchorX);
     void showAddTrackMenu();
     void deleteSelectedClip();
+    void selectAllClips();
+    void duplicateSelection();
+    void splitSelectionAtPlayhead();
+    void loopSelection();
+    void zoomToFit (bool selectionOnly);
+    bool isClipSelected (te::EditItemID id) const   { return selectedClips.contains (id); }
 
     double xToBeats (int x) const       { return (x - headerWidth) / pixelsPerBeat; }
     int beatsToX (double beats) const   { return headerWidth + juce::roundToInt (beats * pixelsPerBeat); }

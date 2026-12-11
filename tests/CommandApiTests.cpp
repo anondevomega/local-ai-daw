@@ -236,6 +236,23 @@ public:
             expect (! api.execute ("delete_notes", json (R"({"track": 0, "clip": 0, "indexes": [5]})")).ok);
         }
 
+        beginTest ("Duplicate and split clips");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi"})"));
+            expect (api.execute ("create_midi_clip", json (R"({"track": 0, "start_beats": 0, "length_beats": 4})")).ok);
+            auto dup = api.execute ("duplicate_clip", json (R"({"track": 0, "clip": 0, "count": 2})"));
+            expect (dup.ok, dup.error);
+            expectEquals ((int) dup.data["clip"], 2);
+            expectWithinAbsoluteError ((double) dup.data["start_beats"], 8.0, 0.01);
+            expect (! api.execute ("split_clip", json (R"({"track": 0, "clip": 0, "at_beats": 9})")).ok);   // outside the clip
+            auto split = api.execute ("split_clip", json (R"({"track": 0, "clip": 0, "at_beats": 1})"));
+            expect (split.ok, split.error);
+            expectEquals ((int) split.data["tracks_clips"], 4);
+            api.execute ("undo");
+            expectEquals (api.execute ("get_song_state").data["tracks"][0]["clips"].size(), 3);
+        }
+
         beginTest ("Plugin scan commands");
         {
             expect (! api.execute ("scan_plugins", json (R"({"format": "NoSuchFormat"})")).ok);

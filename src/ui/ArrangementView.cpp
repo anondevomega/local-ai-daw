@@ -254,7 +254,30 @@ public:
         }
 
         auto* hit = clipAt (*track, e.x);
-        owner.setSelection (trackIndex, hit != nullptr ? hit->itemID : te::EditItemID());
+
+        if (hit != nullptr && e.mods.isShiftDown() && ! e.mods.isPopupMenu())
+        {
+            // Shift-click adds or removes a clip from the selection.
+            if (owner.selectedClips.contains (hit->itemID)) owner.selectedClips.removeFirstMatchingValue (hit->itemID);
+            else                                            owner.selectedClips.addIfNotAlreadyThere (hit->itemID);
+            owner.selectedTrack = trackIndex;
+            owner.selectedClip = hit->itemID;
+            repaint();
+            if (owner.onSelectionChanged)
+                owner.onSelectionChanged();
+            return;
+        }
+
+        // Clicking a clip that is already part of a multi-selection keeps the selection.
+        if (hit != nullptr && owner.selectedClips.size() > 1 && owner.selectedClips.contains (hit->itemID))
+        {
+            owner.selectedTrack = trackIndex;
+            owner.selectedClip = hit->itemID;
+        }
+        else
+        {
+            owner.setSelection (trackIndex, hit != nullptr ? hit->itemID : te::EditItemID());
+        }
 
         if (hit != nullptr)
         {
@@ -389,7 +412,7 @@ private:
         auto w = juce::jmax (4, juce::roundToInt (range.getLength().inBeats() * owner.pixelsPerBeat));
         auto r = juce::Rectangle<int> (x, laneY + 3, w, laneHeight - 7);
         auto colour = Palette::trackColour (trackIndex);
-        auto selected = owner.selectedClip == c.itemID;
+        auto selected = owner.isClipSelected (c.itemID);
 
         if (selected)
         {
@@ -611,6 +634,9 @@ void ArrangementView::setSelection (int track, te::EditItemID clip)
 {
     selectedTrack = track;
     selectedClip = clip;
+    selectedClips.clearQuick();
+    if (clip.isValid())
+        selectedClips.add (clip);
     lanes->repaint();
     if (onSelectionChanged)
         onSelectionChanged();
@@ -648,10 +674,128 @@ std::pair<int, int> ArrangementView::locateClip (te::EditItemID id)
 
 void ArrangementView::deleteSelectedClip()
 {
-    auto [t, c] = locateClip (selectedClip);
-    if (t >= 0)
-        api.execute ("delete_clip", args ({ { "track", t }, { "clip", c } }));
+    auto ids = selectedClips;
+    if (ids.isEmpty())
+        ids.add (selectedClip);
+
+    for (auto id : ids)
+    {
+        auto [t, c] = locateClip (id);
+        if (t >= 0)
+            api.execute ("delete_clip", args ({ { "track", t }, { "clip", c } }));
+    }
+
     setSelection (selectedTrack, {});
+}
+
+void ArrangementView::selectAllClips()
+{
+    selectedClips.clearQuick();
+    for (auto* t : session().getTracks())
+        for (auto* c : Session::getClipsInOrder (*t))
+            selectedClips.add (c->itemID);
+    selectedClip = selectedClips.isEmpty() ? te::EditItemID() : selectedClips.getLast();
+    lanes->repaint();
+    if (onSelectionChanged)
+        onSelectionChanged();
+}
+
+// Cmd+D: the copy lands right after the selection (after the clip itself when only one is selected).
+void ArrangementView::duplicateSelection()
+{
+    auto ids = selectedClips;
+    if (ids.isEmpty())
+        return;
+
+    double first = 1.0e9, last = 0.0;
+    for (auto id : ids)
+        if (auto loc = session().findClip (id); loc.ptr != nullptr)
+        {
+            first = juce::jmin (first, loc.ptr->getStartBeat().inBeats());
+            last = juce::jmax (last, loc.ptr->getEndBeat().inBeats());
+        }
+
+    auto span = last - first;
+    juce::Array<te::EditItemID> created;
+
+    for (auto id : ids)
+    {
+        auto [t, c] = locateClip (id);
+        if (t < 0)
+            continue;
+        auto start = session().findClip (id).ptr->getStartBeat().inBeats();
+        auto r = api.execute ("duplicate_clip", args ({ { "track", t }, { "clip", c } }));
+        if (! r.ok)
+            continue;
+        if (ids.size() > 1)
+            api.execute ("move_clip", args ({ { "track", t }, { "clip", (int) r.data["clip"] }, { "start_beats", start + span } }));
+        // Remember the copy by looking at the clip that now starts there.
+        for (auto* clip : Session::getClipsInOrder (*session().getTrack (t)))
+            if (std::abs (clip->getStartBeat().inBeats() - (start + (ids.size() > 1 ? span : session().findClip (id).ptr->getEndBeat().inBeats() - start))) < 1.0e-6
+                 && clip->itemID != id && ! ids.contains (clip->itemID))
+                created.addIfNotAlreadyThere (clip->itemID);
+    }
+
+    if (! created.isEmpty())
+    {
+        selectedClips = created;
+        selectedClip = created.getLast();
+        lanes->repaint();
+    }
+}
+
+// Cmd+E: cut the selected clips at the playhead.
+void ArrangementView::splitSelectionAtPlayhead()
+{
+    auto at = playheadBeats();
+
+    for (auto id : selectedClips)
+    {
+        auto [t, c] = locateClip (id);
+        if (t >= 0)
+            api.execute ("split_clip", args ({ { "track", t }, { "clip", c }, { "at_beats", at } }));
+    }
+}
+
+// Cmd+L: loop the selected clips.
+void ArrangementView::loopSelection()
+{
+    double first = 1.0e9, last = 0.0;
+    for (auto id : selectedClips)
+        if (auto loc = session().findClip (id); loc.ptr != nullptr)
+        {
+            first = juce::jmin (first, loc.ptr->getStartBeat().inBeats());
+            last = juce::jmax (last, loc.ptr->getEndBeat().inBeats());
+        }
+
+    if (last > first)
+        api.execute ("set_loop", args ({ { "start_beats", first }, { "length_beats", last - first }, { "enabled", true } }));
+}
+
+// Z fits the selected clips on screen, Shift+Z (or nothing selected) fits the whole song.
+void ArrangementView::zoomToFit (bool selectionOnly)
+{
+    double first = 1.0e9, last = 0.0;
+
+    if (selectionOnly)
+        for (auto id : selectedClips)
+            if (auto loc = session().findClip (id); loc.ptr != nullptr)
+            {
+                first = juce::jmin (first, loc.ptr->getStartBeat().inBeats());
+                last = juce::jmax (last, loc.ptr->getEndBeat().inBeats());
+            }
+
+    if (last <= first)
+    {
+        first = 0.0;
+        last = juce::jmax ((double) session().getBeatsPerBar() * 4.0, session().secondsToBeats (session().getEdit().getLength().inSeconds()));
+    }
+
+    auto avail = (double) juce::jmax (100, viewport.getViewWidth() - headerWidth - 40);
+    pixelsPerBeat = juce::jlimit (2.0, 240.0, avail / (last - first));
+    updateContentSize();
+    viewport.setViewPosition (juce::jmax (0, beatsToX (first) - headerWidth - 8), viewport.getViewPositionY());
+    lanes->repaint();
 }
 
 bool ArrangementView::keyPressed (const juce::KeyPress& key)
@@ -667,6 +811,19 @@ bool ArrangementView::keyPressed (const juce::KeyPress& key)
         }
         return true;
     }
+
+    auto cmd = key.getModifiers().isCommandDown();
+    // Match by key code so Cmd/Ctrl combinations work whatever character they produce.
+    auto code = key.getKeyCode();
+    auto ch = (code >= 'A' && code <= 'Z') ? (juce::juce_wchar) (code + 32)
+            : (code >= 1 && code <= 26) ? (juce::juce_wchar) ('a' + code - 1)       // some platforms report Ctrl+letter as a control code
+            : juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+
+    if (cmd && ch == 'a')   { selectAllClips(); return true; }
+    if (cmd && ch == 'd')   { duplicateSelection(); return true; }
+    if (cmd && ch == 'e')   { splitSelectionAtPlayhead(); return true; }
+    if (cmd && ch == 'l')   { loopSelection(); return true; }
+    if (! cmd && ch == 'z') { zoomToFit (! key.getModifiers().isShiftDown() && ! selectedClips.isEmpty()); return true; }
 
     if (key.getModifiers().isCommandDown() && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+'))
     {

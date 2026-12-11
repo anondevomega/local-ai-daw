@@ -316,104 +316,111 @@ void MainComponent::loadPlugin (const juce::String& pluginId, int track)
 
 void MainComponent::showPluginScanner()
 {
-    auto& engine = api.getSession().getEngine();
-    auto& pm = engine.getPluginManager();
-    auto deadMansPedal = engine.getPropertyStorage().getAppPrefsFolder().getChildFile ("plugin-scan-in-progress.txt");
-
     struct ScannerContent : public juce::Component, private juce::Timer
     {
-        ScannerContent (te::PluginManager& p, const juce::File& pedal, juce::PropertiesFile* props)
-            : knownList (p.knownPluginList), pedalFile (pedal), list (p.pluginFormatManager, p.knownPluginList, pedal, props, true)
+        explicit ScannerContent (CommandApi& a) : api (a), bar (progress)
         {
-            startTimer (2000);
-            addAndMakeVisible (intro);
-            intro.setText ("Scan once to add your plugins to the browser. Each plugin is tested in a separate "
-                           "process, so one that crashes or hangs for over a minute is skipped instead of taking Nova down.",
+            intro.setText ("Nova tests each plugin in its own small helper process, three at a time. A plugin that crashes or "
+                           "hangs only stops its own test: it is skipped and the scan carries on. Plugins found earlier are not tested again.",
                            juce::dontSendNotification);
             intro.setColour (juce::Label::textColourId, Palette::textDim);
+            addAndMakeVisible (intro);
 
-            for (auto* format : p.pluginFormatManager.getFormats())
-            {
-                if (! format->canScanForPlugins())
-                    continue;
-                auto* b = buttons.add (new juce::TextButton ("Scan " + (format->getName() == "AudioUnit" ? juce::String ("Audio Units")
-                                                                                                         : format->getName())));
-                b->onClick = [this, format] { list.scanFor (*format); };
+            for (auto* b : { &vst3, &au, &retry, &stop })
                 addAndMakeVisible (b);
-            }
 
-            addAndMakeVisible (retryButton);
-            retryButton.setTooltip ("Plugins that crashed or hung are skipped. This forgets them so the next scan tries them again.");
-            retryButton.onClick = [this]
+            vst3.onClick  = [this] { start ("VST3"); };
+            au.onClick    = [this] { start ("AudioUnit"); };
+            stop.onClick  = [this] { api.execute ("cancel_scan"); };
+            retry.setTooltip ("Forget plugins that crashed or hung and scan them again");
+            retry.onClick = [this]
             {
-                knownList.clearBlacklistedFiles();
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Skipped plugins cleared",
-                                                        "Press Scan again to retry them. Ones that hang again are skipped after a minute.");
+                api.getSession().getEngine().getPluginManager().knownPluginList.clearBlacklistedFiles();
+                status.setText ("Skipped plugins forgotten. Press Scan to test them again.", juce::dontSendNotification);
             };
-            addAndMakeVisible (list);
-            list.setOptionsButtonText ("More options");
-            setSize (760, 560);
+
+            addAndMakeVisible (bar);
+            status.setColour (juce::Label::textColourId, Palette::text);
+            addAndMakeVisible (status);
+            log.setMultiLine (true);
+            log.setReadOnly (true);
+            log.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 12.0f, juce::Font::plain));
+            addAndMakeVisible (log);
+            setSize (720, 520);
+            startTimer (400);
+            timerCallback();
+        }
+
+        void start (const juce::String& format)
+        {
+            auto r = api.execute ("scan_plugins", juce::JSON::parse ("{\"format\": \"" + format + "\", \"retry_skipped\": false}"));
+            if (! r.ok)
+                status.setText (r.error, juce::dontSendNotification);
+        }
+
+        void timerCallback() override
+        {
+            auto s = api.getScanService().getStatus();
+            bool running = (bool) s["running"];
+            progress = (double) s["progress"];
+            vst3.setEnabled (! running);
+            au.setEnabled (! running);
+            retry.setEnabled (! running);
+            stop.setEnabled (running);
+
+            juce::String text;
+            if (running)
+                text = "Scanning " + s["format"].toString() + ": " + s["current"].toString();
+            else if (s["format"].toString().isNotEmpty())
+                text = "Finished. " + juce::String ((int) s["new_plugins"]) + " new, " + juce::String ((int) s["skipped"]) + " skipped, "
+                         + juce::String ((int) s["total_known"]) + " plugins known in total.";
+            else
+                text = juce::String ((int) s["total_known"]) + " plugins known. Choose what to scan.";
+
+            if (! status.getText().startsWith ("Skipped plugins") || running)
+                status.setText (text, juce::dontSendNotification);
+
+            juce::StringArray lines;
+            if (auto* arr = s["log"].getArray())
+                for (auto& l : *arr)
+                    lines.add (l.toString());
+            auto joined = lines.joinIntoString ("\n");
+            if (joined != log.getText())
+            {
+                log.setText (joined, false);
+                log.moveCaretToEnd();
+            }
         }
 
         void resized() override
         {
             auto r = getLocalBounds().reduced (12);
-            intro.setBounds (r.removeFromTop (40));
+            intro.setBounds (r.removeFromTop (48));
             auto row = r.removeFromTop (30);
-            for (auto* b : buttons)
+            for (auto* b : { &vst3, &au, &retry })
             {
-                b->setBounds (row.removeFromLeft (150));
+                b->setBounds (row.removeFromLeft (b == &retry ? 190 : 150));
                 row.removeFromLeft (8);
             }
-            retryButton.setBounds (row.removeFromRight (170));
+            stop.setBounds (row.removeFromRight (90));
             r.removeFromTop (10);
-            list.setBounds (r);
+            bar.setBounds (r.removeFromTop (18));
+            status.setBounds (r.removeFromTop (26));
+            log.setBounds (r);
         }
 
-        // Watchdog: the scanner writes the plugin it is testing into the pedal file. If that stays the same for
-        // too long the plugin has hung (licence dialogs, shell plugins), so kill the scan helper process. The scan
-        // then treats the plugin as crashed, blacklists it and carries on with the next one.
-        void timerCallback() override
-        {
-            auto current = pedalFile.existsAsFile() ? pedalFile.loadFileAsString().trim() : juce::String();
-            auto now = juce::Time::getMillisecondCounter();
-
-            if (current.isEmpty() || current != lastPedal)
-            {
-                lastPedal = current;
-                since = now;
-                return;
-            }
-
-            // Shell plugins (Waves) load their whole catalogue and check licences, so they get far longer.
-            auto limit = current.containsIgnoreCase ("WaveShell") ? 300000u : 60000u;
-
-            if (now - since > limit)
-            {
-                since = now;
-              #if JUCE_MAC || JUCE_LINUX
-                juce::ChildProcess().start ("pkill -KILL -P " + juce::String ((int) getpid()));
-              #endif
-            }
-        }
-
-        juce::KnownPluginList& knownList;
-        juce::TextButton retryButton { "Retry skipped plugins" };
-        juce::File pedalFile;
-        juce::String lastPedal;
-        juce::uint32 since = 0;
-
-        juce::Label intro;
-        juce::OwnedArray<juce::TextButton> buttons;
-        juce::PluginListComponent list;
+        CommandApi& api;
+        double progress = 0.0;
+        juce::ProgressBar bar;
+        juce::Label intro, status;
+        juce::TextButton vst3 { "Scan VST3" }, au { "Scan Audio Units" }, retry { "Retry skipped plugins" }, stop { "Stop" };
+        juce::TextEditor log;
     };
-
-    pm.setUsesSeparateProcessForScanning (true);
 
     juce::DialogWindow::LaunchOptions o;
     o.dialogTitle = "Scan Plugins";
     o.dialogBackgroundColour = Palette::panel;
-    o.content.setOwned (new ScannerContent (pm, deadMansPedal, &engine.getPropertyStorage().getPropertiesFile()));
+    o.content.setOwned (new ScannerContent (api));
     o.resizable = true;
     o.useNativeTitleBar = true;
     o.launchAsync();

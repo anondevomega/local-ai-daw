@@ -12,7 +12,7 @@ namespace te = tracktion;
 /** Scans a plugin format in the background with progress, a per-plugin time limit and a log.
     Each plugin is tested in the scan helper process (see Main.cpp); if one sits for too long the helper is
     killed, the plugin is skipped and the scan carries on. Used by the scan_plugins / get_scan_status commands. */
-class PluginScanService : private juce::Thread, private juce::Timer
+class PluginScanService : private juce::Thread
 {
 public:
     explicit PluginScanService (te::Engine&);
@@ -24,7 +24,6 @@ public:
 
 private:
     void run() override;
-    void timerCallback() override;
     void log (const juce::String&);
 
     te::Engine& engine;

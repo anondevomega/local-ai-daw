@@ -394,6 +394,54 @@ void registerCoreCommands (CommandApi& api)
                    return CommandResult::success();
                } });
 
+    api.add ({ "duplicate_clip", "Copies a clip and places the copy right after it (like Cmd+D). Use count for several copies in a row.",
+               Schema::object ({ trackArg, clipArg, P { "count", "integer", "Number of copies, default 1", false, range (1, 64) } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* c = clipFrom (*t, a, error);
+                   FAIL_IF_NULL (c)
+                   auto count = juce::jlimit (1, 64, a.integer ("count", 1));
+                   auto source = c;
+                   te::Clip::Ptr last;
+                   for (int i = 0; i < count; ++i)
+                   {
+                       auto copy = te::duplicateClip (*source);
+                       if (copy == nullptr)
+                           return CommandResult::failure ("Could not duplicate the clip");
+                       copy->setStart (source->getPosition().getEnd(), false, true);
+                       last = copy;
+                       source = copy.get();
+                   }
+                   auto clips = Session::getClipsInOrder (*t);
+                   int index = -1;
+                   for (size_t i = 0; i < clips.size(); ++i)
+                       if (clips[i] == last.get())
+                           index = (int) i;
+                   return CommandResult::success (obj ({ { "clip", index }, { "start_beats", s.secondsToBeats (last->getPosition().getStart().inSeconds()) } }));
+               } });
+
+    api.add ({ "split_clip", "Cuts a clip in two at a song position (like Cmd+E at the playhead). The position must be inside the clip.",
+               Schema::object ({ trackArg, clipArg, P { "at_beats", "number", "Song position in beats where to cut", true, range (0, 1e6) } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* c = clipFrom (*t, a, error);
+                   FAIL_IF_NULL (c)
+                   auto at = te::TimePosition::fromSeconds (s.beatsToSeconds (a.number ("at_beats", 0)));
+                   auto range = c->getPosition().time;
+                   if (at <= range.getStart() + te::TimeDuration::fromSeconds (0.001) || at >= range.getEnd() - te::TimeDuration::fromSeconds (0.001))
+                       return CommandResult::failure ("at_beats must be inside the clip");
+                   auto* second = t->splitClip (*c, at);
+                   if (second == nullptr)
+                       return CommandResult::failure ("Could not split the clip");
+                   return CommandResult::success (obj ({ { "tracks_clips", (int) Session::getClipsInOrder (*t).size() } }));
+               } });
+
     api.add ({ "edit_notes", "Changes existing notes in a MIDI clip: pitch, start, length and/or velocity. Use get_notes for the indexes. All edits happen as one undo step.",
                Schema::object ({ trackArg, clipArg,
                                  P { "edits", "array", "Edits to apply", true,

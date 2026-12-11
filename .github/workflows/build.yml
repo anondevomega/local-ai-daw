@@ -40,13 +40,13 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
       - name: Build
-        run: cmake --build build --config Release --target Nova NovaMcp NovaTests -- -quiet
+        run: cmake --build build --config Release --target Nova NovaMcp NovaScan NovaTests -- -quiet
       - name: Test
         run: ./build/NovaTests_artefacts/Release/NovaTests
       - name: Package
         run: |
           cd build/Nova_artefacts/Release
-          ../../../scripts/finish-app.sh Nova.app "$(find ../../NovaMcp_artefacts/Release -maxdepth 1 -type f -perm +111 | head -1)"   # privacy strings + ad-hoc signature so Apple Silicon will run it
+          ../../../scripts/finish-app.sh Nova.app "$(find ../../NovaMcp_artefacts/Release -maxdepth 1 -type f -perm +111 | head -1)" "$(find ../../NovaScan_artefacts/Release -maxdepth 1 -type f -perm +111 | head -1)"   # privacy strings + ad-hoc signature so Apple Silicon will run it
           ditto -c -k --keepParent Nova.app Nova-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:

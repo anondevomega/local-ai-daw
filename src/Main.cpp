@@ -1,3 +1,4 @@
+#include <csignal>
 #include "core/CommandApi.h"
 #include "core/ControlServer.h"
 #include "ui/MainComponent.h"
@@ -16,6 +17,10 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+       #if ! JUCE_WINDOWS
+        signal (SIGPIPE, SIG_IGN);   // a plugin helper dying must never take Nova down with it
+       #endif
+
         // When launched as the plugin-scanner child process, do only that.
         if (te::PluginManager::startChildProcessPluginScan (commandLine))
             return;
@@ -23,6 +28,15 @@ public:
         engine = std::make_unique<te::Engine> ("Nova", std::make_unique<AppUIBehaviour>(), nullptr);
         engine->getPluginManager().setUsesSeparateProcessForScanning (true);
         Appearance::get().load (&engine->getPropertyStorage().getPropertiesFile());
+
+        // Earlier versions scanned inside Nova itself and blacklisted plugins that only crashed because of that.
+        // The new per-plugin helper gives them a fair second chance, once.
+        if (auto& props = engine->getPropertyStorage().getPropertiesFile(); props.getIntValue ("nova.scanVersion", 1) < 2)
+        {
+            engine->getPluginManager().knownPluginList.clearBlacklistedFiles();
+            props.setValue ("nova.scanVersion", 2);
+            props.saveIfNeeded();
+        }
         session = std::make_unique<Session> (*engine);
         api = std::make_unique<CommandApi> (*session);
         control = std::make_unique<ControlServer> (*api);   // lets nova-mcp (Claude Desktop) drive this window
