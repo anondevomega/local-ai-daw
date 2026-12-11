@@ -61,6 +61,9 @@ juce::var describeTrack (Session& s, te::AudioTrack& t, int index)
                   { "pan", vol != nullptr ? (double) vol->getPan() : 0.0 },
                   { "mute", t.isMuted (false) },
                   { "solo", t.isSolo (false) },
+                  { "role", t.state.getProperty ("novaRole", "track").toString() },
+                  { "group", t.getParentFolderTrack() != nullptr ? t.getParentFolderTrack()->getName() : juce::String() },
+                  { "sends", describeSends (s, t) },
                   { "clips", clips } });
 }
 

@@ -253,6 +253,40 @@ public:
             expectEquals (api.execute ("get_song_state").data["tracks"][0]["clips"].size(), 3);
         }
 
+        beginTest ("Groups, returns, sends and sidechain");
+        {
+            api.execute ("new_song");
+            for (auto* name : { "Kick", "Bass", "Pad" })
+                expect (api.execute ("create_track", juce::JSON::parse (juce::String (R"({"kind": "midi", "name": ")") + name + "\"}")).ok);
+
+            auto ret = api.execute ("create_return", json (R"({"name": "Reverb"})"));
+            expect (ret.ok, ret.error);
+            auto retIndex = (int) ret.data["track"];
+            expectEquals (api.execute ("get_song_state").data["tracks"][retIndex]["role"].toString(), juce::String ("return"));
+
+            auto send = api.execute ("set_send", juce::JSON::parse ("{\"track\": 2, \"return\": " + juce::String (retIndex) + ", \"level_db\": -6}"));
+            expect (send.ok, send.error);
+            expectWithinAbsoluteError ((double) send.data["level_db"], -6.0, 0.1);
+            auto sends = api.execute ("get_sends", json (R"({"track": 2})")).data["sends"];
+            expectEquals (sends.size(), 1);
+            expect (! api.execute ("set_send", juce::JSON::parse ("{\"track\": " + juce::String (retIndex) + ", \"return\": " + juce::String (retIndex) + ", \"level_db\": 0}")).ok);
+            expect (! api.execute ("set_send", json (R"({"track": 0, "return": 1, "level_db": 0})")).ok);   // track 1 is not a return
+
+            auto group = api.execute ("create_group", json (R"({"name": "Drums", "tracks": [0, 1]})"));
+            expect (group.ok, group.error);
+            expect (api.execute ("set_group", json (R"({"group": "Drums", "volume_db": -3, "mute": true})")).ok);
+            auto state = api.execute ("get_song_state").data["tracks"];
+            expectEquals (state[0]["group"].toString(), juce::String ("Drums"));
+            expect (! api.execute ("set_group", json (R"({"group": "Nope"})")).ok);
+            expect (api.execute ("ungroup", json (R"({"group": "Drums"})")).ok);
+            expectEquals (api.execute ("get_song_state").data["tracks"][0]["group"].toString(), juce::String());
+
+            expect (api.execute ("load_plugin", json (R"({"track": 1, "plugin": "Compressor"})")).ok);
+            auto sc = api.execute ("set_sidechain", json (R"({"track": 1, "device": "Compressor", "source_track": 0})"));
+            expect (sc.ok || sc.error.contains ("no sidechain"), sc.error);   // built-in compressor may or may not accept one
+            expect (! api.execute ("set_sidechain", json (R"({"track": 1, "device": "Nope", "source_track": 0})")).ok);
+        }
+
         beginTest ("Plugin scan commands");
         {
             expect (! api.execute ("scan_plugins", json (R"({"format": "NoSuchFormat"})")).ok);
