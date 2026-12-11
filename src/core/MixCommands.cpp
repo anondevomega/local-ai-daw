@@ -283,6 +283,81 @@ void registerMixCommands (CommandApi& api)
                    return CommandResult::success();
                } });
 
+    api.add ({ "get_master_devices", "Lists the effects on the master track (the final output chain), in signal order, plus the master volume in dB.",
+               Schema::object ({}), false,
+               [] (Session& s, const Args&)
+               {
+                   juce::Array<juce::var> out;
+                   int i = 0;
+                   for (auto* p : s.getEdit().getMasterPluginList())
+                       if (dynamic_cast<te::VolumeAndPanPlugin*> (p) == nullptr && dynamic_cast<te::LevelMeterPlugin*> (p) == nullptr)
+                           out.add (obj ({ { "index", i++ }, { "name", p->getName() }, { "enabled", p->isEnabled() } }));
+                   auto v = s.getEdit().getMasterVolumePlugin();
+                   return CommandResult::success (obj ({ { "devices", out }, { "volume_db", v != nullptr ? (double) v->getVolumeDb() : 0.0 } }));
+               } });
+
+    api.add ({ "load_master_device", "Loads an effect (for example a limiter or maximiser) on the master track, after the existing master effects.",
+               Schema::object ({ P { "plugin", "string", "Plugin id from list_plugins, or its name", true } }), true,
+               [catalog] (Session& s, const Args& a)
+               {
+                   auto entry = catalog->find (a.string ("plugin"));
+                   if (! entry.has_value())
+                       return CommandResult::failure ("No single plugin matches '" + a.string ("plugin") + "'. Use list_plugins to find its id.");
+                   if (entry->instrument)
+                       return CommandResult::failure ("'" + entry->name + "' is an instrument; the master track takes effects");
+                   auto plugin = catalog->create (s.getEdit(), *entry);
+                   if (plugin == nullptr)
+                       return CommandResult::failure ("Could not create '" + entry->name + "'");
+
+                   auto& list = s.getEdit().getMasterPluginList();
+                   int at = list.size();
+                   for (int i = 0; i < list.size(); ++i)
+                       if (dynamic_cast<te::VolumeAndPanPlugin*> (list[i]) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (list[i]) != nullptr)
+                       {
+                           at = i;
+                           break;
+                       }
+                   list.insertPlugin (plugin, at, nullptr);
+
+                   if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin.get()))
+                       if (ext->getAudioPluginInstance() == nullptr)
+                           return CommandResult::failure ("'" + entry->name + "' failed to load: " + ext->getLoadError());
+                   return CommandResult::success (obj ({ { "device", plugin->getName() } }));
+               } });
+
+    api.add ({ "remove_master_device", "Removes an effect from the master track.",
+               Schema::object ({ P { "device", "string", "Device index (from get_master_devices) or name", true } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::Array<te::Plugin*> devices;
+                   for (auto* p : s.getEdit().getMasterPluginList())
+                       if (dynamic_cast<te::VolumeAndPanPlugin*> (p) == nullptr && dynamic_cast<te::LevelMeterPlugin*> (p) == nullptr)
+                           devices.add (p);
+                   auto want = a.get ("device").toString();
+                   te::Plugin* d = nullptr;
+                   if (want.isNotEmpty() && want.containsOnly ("0123456789"))
+                       d = devices[want.getIntValue()];
+                   else
+                       for (auto* p : devices)
+                           if (p->getName().equalsIgnoreCase (want))
+                               d = p;
+                   if (d == nullptr)
+                       return CommandResult::failure ("No master device '" + want + "'. Use get_master_devices.");
+                   d->deleteFromParent();
+                   return CommandResult::success();
+               } });
+
+    api.add ({ "set_master_volume", "Sets the master track volume in dB.",
+               Schema::object ({ P { "volume_db", "number", "dB, -100 to +6", true, range (-100, 6) } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   auto v = s.getEdit().getMasterVolumePlugin();
+                   if (v == nullptr)
+                       return CommandResult::failure ("This song has no master volume");
+                   v->setVolumeDb ((float) a.number ("volume_db", 0));
+                   return CommandResult::success (obj ({ { "volume_db", (double) v->getVolumeDb() } }));
+               } });
+
     api.add ({ "set_sidechain", "Routes another track's audio into a device's sidechain input (for Trackspacer, Kickstart, compressors). Use source_track -1 to clear it.",
                Schema::object ({ trackArg,
                                  P { "device", "string", "Device index or name on this track", true },

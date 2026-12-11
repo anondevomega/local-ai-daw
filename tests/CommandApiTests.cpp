@@ -282,6 +282,14 @@ public:
             auto state = api.execute ("get_song_state").data["tracks"];
             expectEquals (state[0]["group"].toString(), juce::String ("Drums"));
             expect (! api.execute ("set_group", json (R"({"group": "Nope"})")).ok);
+            expect (api.execute ("get_master_devices").ok);
+            expect (api.execute ("load_master_device", json (R"({"plugin": "Compressor"})")).ok);
+            expectEquals (api.execute ("get_master_devices").data["devices"].size(), 1, "one master device");
+            expect (! api.execute ("load_master_device", json (R"({"plugin": "Four Osc Synth"})")).ok, "no instruments on master");
+            expect (api.execute ("set_master_volume", json (R"({"volume_db": -1.5})")).ok);
+            expect (api.execute ("remove_master_device", json (R"({"device": 0})")).ok);
+            expectEquals (api.execute ("get_master_devices").data["devices"].size(), 0, "master empty again");
+
             // Nesting and group effects
             auto outer = api.execute ("create_group", json (R"({"name": "Bus", "groups": ["Drums"], "tracks": []})"));
             expect (outer.ok, outer.error);
