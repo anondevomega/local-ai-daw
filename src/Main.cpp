@@ -28,8 +28,34 @@ public:
         control = std::make_unique<ControlServer> (*api);   // lets nova-mcp (Claude Desktop) drive this window
         window = std::make_unique<MainWindow> (*api);
 
+        openFromCommandLine (commandLine);
+
         if (commandLine.contains ("--demo"))
             buildDemoSong();
+    }
+
+    // Finder "Open With" / double-click on a song. On macOS this arrives here both at launch and while running.
+    void anotherInstanceStarted (const juce::String& commandLine) override
+    {
+        openFromCommandLine (commandLine);
+    }
+
+    void openFromCommandLine (const juce::String& commandLine)
+    {
+        if (api == nullptr)
+            return;
+
+        for (auto& arg : juce::StringArray::fromTokens (commandLine, true))
+        {
+            auto path = arg.unquoted();
+            juce::File f (path);
+
+            if (f.existsAsFile() && (f.hasFileExtension ("novasong") || f.hasFileExtension ("lwsong")))
+            {
+                api->execute ("open_song", juce::JSON::parse ("{\"path\": " + juce::JSON::toString (path, true) + "}"));
+                break;
+            }
+        }
     }
 
     void shutdown() override

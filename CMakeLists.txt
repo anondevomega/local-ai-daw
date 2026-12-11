@@ -63,6 +63,7 @@ endfunction()
 if(NOVA_BUILD_APP)
     juce_add_gui_app(Nova
         PRODUCT_NAME "Nova"
+        DOCUMENT_EXTENSIONS novasong lwsong
         ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/nova-icon.png"
         COMPANY_NAME "Nova"
         BUNDLE_ID "com.nova.daw"
