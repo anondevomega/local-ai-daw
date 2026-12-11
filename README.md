@@ -81,3 +81,14 @@ libs         Pinned submodules: JUCE 9.0.5 and Tracktion Engine 3.5.
 
 JUCE is AGPLv3 or commercial and Tracktion Engine is GPLv3 or commercial. That is fine
 for personal use; distributing a closed-source build would need commercial licences.
+
+## Control Nova from Claude Desktop / Cowork (MCP)
+
+While Nova is open it listens on `127.0.0.1:47800`. The `nova-mcp` helper inside the app bundle
+(`Nova.app/Contents/Resources/nova-mcp`) speaks MCP over stdio and forwards every tool call to the running app,
+so Claude drives the same commands as the UI (all undoable). Add this to
+`~/Library/Application Support/Claude/claude_desktop_config.json` and restart Claude Desktop:
+
+```json
+{ "mcpServers": { "nova": { "command": "/Applications/Nova.app/Contents/Resources/nova-mcp" } } }
+```

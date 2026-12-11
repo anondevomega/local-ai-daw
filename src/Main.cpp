@@ -1,4 +1,5 @@
 #include "core/CommandApi.h"
+#include "core/ControlServer.h"
 #include "ui/MainComponent.h"
 #include "ui/PluginWindow.h"
 #include "ui/Appearance.h"
@@ -24,6 +25,7 @@ public:
         Appearance::get().load (&engine->getPropertyStorage().getPropertiesFile());
         session = std::make_unique<Session> (*engine);
         api = std::make_unique<CommandApi> (*session);
+        control = std::make_unique<ControlServer> (*api);   // lets nova-mcp (Claude Desktop) drive this window
         window = std::make_unique<MainWindow> (*api);
 
         if (commandLine.contains ("--demo"))
@@ -33,6 +35,7 @@ public:
     void shutdown() override
     {
         window = nullptr;
+        control = nullptr;
         api = nullptr;
         session = nullptr;
         engine = nullptr;
@@ -119,6 +122,7 @@ private:
     std::unique_ptr<te::Engine> engine;
     std::unique_ptr<Session> session;
     std::unique_ptr<CommandApi> api;
+    std::unique_ptr<ControlServer> control;
     std::unique_ptr<MainWindow> window;
 };
 

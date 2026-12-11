@@ -1,4 +1,5 @@
 #include "core/CommandApi.h"
+#include "core/ControlServer.h"
 
 namespace nova::tests
 {
@@ -226,6 +227,52 @@ public:
             expect ((bool) out["ok"]);
             auto bad = juce::JSON::parse (api.executeJson ("not json"));
             expect (! (bool) bad["ok"]);
+        }
+
+        beginTest ("Control server (used by nova-mcp)");
+        {
+            ControlServer server (api, 47899);
+            expect (server.isListening());
+
+            juce::String listReply, callReply, errReply;
+            std::atomic<bool> finished { false };
+
+            std::thread client ([&]
+            {
+                auto ask = [] (const juce::String& request)
+                {
+                    juce::StreamingSocket s;
+                    juce::String out;
+                    if (s.connect ("127.0.0.1", 47899, 3000))
+                    {
+                        auto line = request + "\n";
+                        s.write (line.toRawUTF8(), (int) line.getNumBytesAsUTF8());
+                        juce::MemoryBlock b;
+                        char c = 0;
+                        while (s.waitUntilReady (true, 5000) == 1 && s.read (&c, 1, false) == 1 && c != '\n')
+                            b.append (&c, 1);
+                        out = b.toString();
+                    }
+                    return out;
+                };
+
+                listReply = ask (R"({"method":"tools/list"})");
+                callReply = ask (R"({"method":"tools/call","name":"set_tempo","arguments":{"bpm":101}})");
+                errReply  = ask (R"({"method":"tools/call","name":"nope","arguments":{}})");
+                finished = true;
+            });
+
+            for (int i = 0; i < 300 && ! finished; ++i)
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+
+            client.join();
+
+            auto list = juce::JSON::parse (listReply);
+            expect (list["tools"].size() >= 30);
+            auto call = juce::JSON::parse (callReply);
+            expect ((bool) call["ok"]);
+            expectWithinAbsoluteError ((double) api.execute ("get_song_state").data["tempo_bpm"], 101.0, 0.01);
+            expect (! (bool) juce::JSON::parse (errReply)["ok"]);
         }
     }
 };

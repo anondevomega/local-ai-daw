@@ -41,7 +41,8 @@ set(NOVA_CORE_SOURCES
     src/core/CommandApi.cpp
     src/core/Commands.cpp
     src/core/DeviceCommands.cpp
-    src/core/PluginCatalog.cpp)
+    src/core/PluginCatalog.cpp
+    src/core/ControlServer.cpp)
 
 function(nova_configure target)
     target_include_directories(${target} PRIVATE src)
@@ -89,6 +90,12 @@ if(NOVA_BUILD_APP)
     nova_configure(Nova)
     target_link_libraries(Nova PRIVATE juce::juce_recommended_warning_flags)
 endif()
+
+# nova-mcp: stdio MCP server for Claude Desktop, forwards to the running app. Needs only juce_core.
+juce_add_console_app(NovaMcp PRODUCT_NAME "nova-mcp")
+target_sources(NovaMcp PRIVATE tools/NovaMcp.cpp)
+target_compile_definitions(NovaMcp PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(NovaMcp PRIVATE juce::juce_core juce::juce_recommended_config_flags)
 
 if(NOVA_BUILD_TESTS)
     juce_add_console_app(NovaTests PRODUCT_NAME "NovaTests")
