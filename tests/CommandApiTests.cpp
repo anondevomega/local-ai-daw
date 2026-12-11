@@ -319,7 +319,7 @@ public:
             expect (api.execute ("create_midi_clip", json (R"({"track": 0, "start_beats": 0, "length_beats": 4})")).ok);
             expect (api.execute ("write_notes", json (R"({"track": 0, "clip": 0, "notes": [{"pitch": 60, "start": 0, "length": 2, "velocity": 100}]})")).ok);
             auto out = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova-test-export.wav");
-            auto args = juce::JSON::parse ("{\"path\": \"" + out.getFullPathName().replace ("\\", "/") + "\", \"tail_seconds\": 0.5}");
+            auto args = juce::JSON::parse ("{\"path\": \"" + out.getFullPathName().replace ("\\", "/") + "\", \"tail_seconds\": 0.5, \"wait\": true}");
             auto r = api.execute ("export_audio", args);
             expect (r.ok, r.error);
             if (r.ok)
@@ -328,6 +328,19 @@ public:
                 expect ((double) r.data["seconds"] > 1.0, "rendered some audio length");
                 expect ((double) r.data["peak_db"] > -90.0, "the synth made sound");
             }
+            // Async flavour: returns at once, get_export_status reports the result; end_beats limits the range.
+            auto started = api.execute ("export_audio", juce::JSON::parse ("{\"path\": \"" + out.getFullPathName().replace ("\\", "/") + "\", \"end_beats\": 2, \"tail_seconds\": 0}"));
+            expect (started.ok, started.error);
+            juce::var status;
+            for (int i = 0; i < 400; ++i)
+            {
+                auto st = api.execute ("get_export_status");
+                status = st.data;
+                if (! st.ok || ! (bool) st.data["running"]) break;
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            }
+            expect (! (bool) status["running"], "export finished");
+            expect ((double) status["seconds"] > 0.5 && (double) status["seconds"] < 1.5, "end_beats = 2 beats at 120 bpm is about 1 s");
             out.deleteFile();
         }
 

@@ -1,5 +1,6 @@
 #include "CommandApi.h"
 #include "CommandHelpers.h"
+#include <thread>
 
 // The clip grid (session view): scenes are rows, tracks are columns, each cell can hold a looping clip.
 
@@ -42,6 +43,117 @@ juce::String stateOf (te::Clip& c)
     }
     return "stopped";
 }
+
+// One export at a time. The render runs on its own thread; the message thread restores playback when it is done.
+struct ExportJob
+{
+    std::thread thread;
+    std::atomic<bool> running { false };
+    std::atomic<float> progress { 0.0f };
+    juce::CriticalSection lock;
+    bool pendingRestore = false, hasResult = false;
+    std::unique_ptr<te::Edit::ScopedRenderStatus> renderStatus;   // takes the edit off the audio device while it renders
+    juce::String error, file;
+    double seconds = 0, peakDb = -120, rmsDb = -120;
+
+    ~ExportJob() { if (thread.joinable()) thread.join(); }
+
+    void start (te::Renderer::Parameters params, juce::File out, double, double)
+    {
+        renderStatus = std::make_unique<te::Edit::ScopedRenderStatus> (*params.edit, true);
+        if (thread.joinable())
+            thread.join();
+        running = true;
+        progress = 0.0f;
+        pendingRestore = true;
+        hasResult = false;
+        error.clear();
+        file = out.getFullPathName();
+
+        thread = std::thread ([this, params, out]
+        {
+            juce::String err;
+            double dur = 0, peak = 0, sumSq = 0;
+            juce::int64 samples = 0;
+            {
+                te::Renderer::RenderTask task ("Export", params, &progress, nullptr);
+                if (task.errorMessage.isNotEmpty())
+                    err = "Render failed: " + task.errorMessage;
+                else
+                    while (task.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain) {}
+                if (err.isEmpty() && task.errorMessage.isNotEmpty())
+                    err = task.errorMessage;
+            }
+
+            if (err.isEmpty() && ! out.existsAsFile())
+                err = "The render produced no file";
+
+            if (err.isEmpty())
+            {
+                juce::AudioFormatManager fm;
+                fm.registerBasicFormats();
+                if (std::unique_ptr<juce::AudioFormatReader> reader { fm.createReaderFor (out) })
+                {
+                    dur = (double) reader->lengthInSamples / reader->sampleRate;
+                    juce::AudioBuffer<float> buf ((int) reader->numChannels, 65536);
+                    for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += 65536)
+                    {
+                        auto n = (int) juce::jmin ((juce::int64) 65536, reader->lengthInSamples - pos);
+                        reader->read (&buf, 0, n, pos, true, true);
+                        for (int c = 0; c < buf.getNumChannels(); ++c)
+                        {
+                            auto* d = buf.getReadPointer (c);
+                            for (int i = 0; i < n; ++i)
+                            {
+                                peak = juce::jmax (peak, (double) std::abs (d[i]));
+                                sumSq += (double) d[i] * d[i];
+                            }
+                            samples += n;
+                        }
+                    }
+                }
+            }
+
+            {
+                const juce::ScopedLock sl (lock);
+                error = err;
+                seconds = dur;
+                peakDb = juce::Decibels::gainToDecibels (peak, -120.0);
+                rmsDb = juce::Decibels::gainToDecibels (samples > 0 ? std::sqrt (sumSq / (double) samples) : 0.0, -120.0);
+                hasResult = true;
+            }
+            progress = 1.0f;
+            running = false;
+        });
+    }
+
+    /** Message thread: brings the live audio graph back and reports the result. */
+    CommandResult finish (Session& s)
+    {
+        if (running.load())
+            return CommandResult::failure ("Still rendering");
+        if (thread.joinable())
+            thread.join();
+        if (pendingRestore)
+        {
+            pendingRestore = false;
+            renderStatus.reset();   // puts the edit back on the audio device
+        }
+        const juce::ScopedLock sl (lock);
+        if (! hasResult)
+            return CommandResult::success (obj ({ { "running", false }, { "note", "No export has run yet" } }));
+        if (error.isNotEmpty())
+            return CommandResult::failure (error);
+        return CommandResult::success (obj ({ { "running", false }, { "file", file }, { "seconds", seconds },
+                                              { "peak_db", peakDb }, { "rms_db", rmsDb } }));
+    }
+};
+
+ExportJob& exportJob()
+{
+    static ExportJob job;
+    return job;
+}
 } // namespace
 
 void registerSessionCommands (CommandApi& api)
@@ -54,26 +166,31 @@ void registerSessionCommands (CommandApi& api)
                    return CommandResult::success (v.isVoid() ? obj ({ { "window", false } }) : v);
                } });
 
-    api.add ({ "export_audio", "Renders the song to a WAV file (all tracks with their plugins, master chain included) and returns the file path plus peak and RMS levels so a mix can be checked without listening.",
+    api.add ({ "export_audio", "Renders the song to a WAV file (plugins and master chain included) in the background and returns at once; poll get_export_status for progress and the peak/RMS levels. Soloed tracks are rendered alone (muted tracks stay silent). Don't edit the song while it renders. Pass wait=true to block until it finishes (short songs only).",
                Schema::object ({ P { "path", "string", "Output .wav path (default: ~/Documents/Nova Exports/<song>.wav)" },
                                  P { "start_beats", "number", "Start in beats (default 0)", false, range (0, 1e6) },
-                                 P { "length_beats", "number", "Length in beats (default: the whole song)", false, range (0.25, 1e6) },
+                                 P { "end_beats", "number", "End in beats (default: end of the song)", false, range (0.25, 1e6) },
+                                 P { "length_beats", "number", "Length in beats, instead of end_beats", false, range (0.25, 1e6) },
+                                 P { "tracks", "array", "Track indexes to render alone (stems); default all, or the soloed ones", false, Schema::array (obj ({ { "type", "integer" } })) },
                                  P { "bit_depth", "integer", "16 or 24 (default 24)", false, range (16, 24) },
-                                 P { "tail_seconds", "number", "Extra seconds for reverb and delay tails (default 2)", false, range (0, 30) } }), true,
+                                 P { "tail_seconds", "number", "Extra seconds for reverb and delay tails (default 2)", false, range (0, 30) },
+                                 P { "wait", "boolean", "Block until finished (default false)" } }), true,
                [] (Session& s, const Args& a)
                {
+                   auto& job = exportJob();
+                   if (job.running.load())
+                       return CommandResult::failure ("An export is already running. Check get_export_status.");
+                   job.finish (s);   // collect a finished one and restore playback
+
                    auto& edit = s.getEdit();
                    edit.getTransport().stop (false, false);
 
                    auto startBeats = a.number ("start_beats", 0.0);
-                   auto lengthBeats = a.number ("length_beats", 0.0);
-                   if (lengthBeats <= 0.0)
-                       lengthBeats = s.secondsToBeats (edit.getLength().inSeconds()) - startBeats;
-                   if (lengthBeats <= 0.0)
-                       return CommandResult::failure ("The song is empty: nothing to export");
-
-                   auto start = s.beatsToSeconds (startBeats);
-                   auto end = s.beatsToSeconds (startBeats + lengthBeats);
+                   double endBeats = a.has ("end_beats") ? a.number ("end_beats", 0.0)
+                                   : a.has ("length_beats") ? startBeats + a.number ("length_beats", 0.0)
+                                   : s.secondsToBeats (edit.getLength().inSeconds());
+                   if (endBeats <= startBeats)
+                       return CommandResult::failure ("Nothing to export: the range is empty (is the song empty?)");
 
                    juce::File file (a.string ("path"));
                    if (a.string ("path").isEmpty())
@@ -83,58 +200,64 @@ void registerSessionCommands (CommandApi& api)
                        file = file.withFileExtension ("wav");
                    if (! file.getParentDirectory().createDirectory())
                        return CommandResult::failure ("Cannot create " + file.getParentDirectory().getFullPathName());
+                   file.deleteFile();
+
+                   // Which tracks: an explicit list, else the soloed ones, else everything.
+                   juce::Array<te::Track*> chosen;
+                   if (auto* list = a.get ("tracks").getArray())
+                       for (auto& v : *list)
+                       {
+                           auto* t = s.getTrack ((int) v);
+                           if (t == nullptr)
+                               return CommandResult::failure ("No track at index " + v.toString());
+                           chosen.add (t);
+                       }
+                   if (chosen.isEmpty())
+                       for (auto* t : s.getTracks())
+                           if (t->isSolo (false))
+                               chosen.add (t);
 
                    static juce::WavAudioFormat wav;
                    te::Renderer::Parameters params (edit);
                    params.destFile = file;
                    params.audioFormat = &wav;
                    params.bitDepth = a.integer ("bit_depth", 24) >= 24 ? 24 : 16;
-                   params.time = te::TimeRange (te::TimePosition::fromSeconds (start),
-                                                te::TimePosition::fromSeconds (end));
+                   params.time = te::TimeRange (te::TimePosition::fromSeconds (s.beatsToSeconds (startBeats)),
+                                                te::TimePosition::fromSeconds (s.beatsToSeconds (endBeats)));
                    params.endAllowance = te::TimeDuration::fromSeconds (a.number ("tail_seconds", 2.0));
                    params.useMasterPlugins = true;
                    params.checkNodesForAudio = false;
-
-                   std::atomic<float> progress { 0.0f };
-                   te::Renderer::RenderTask task ("Export", params, &progress, nullptr);
-                   if (task.errorMessage.isNotEmpty())
-                       return CommandResult::failure ("Render failed: " + task.errorMessage);
-                   while (task.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain) {}
-
-                   juce::File result = file;
-                   if (! result.existsAsFile())
-                       return CommandResult::failure ("The render produced no file" + (task.errorMessage.isNotEmpty() ? ": " + task.errorMessage : juce::String()));
-
-                   // Measure what came out.
-                   juce::AudioFormatManager fm;
-                   fm.registerBasicFormats();
-                   double peak = 0, sumSq = 0;
-                   juce::int64 samples = 0;
-                   double seconds = 0;
-                   if (std::unique_ptr<juce::AudioFormatReader> reader { fm.createReaderFor (result) })
+                   if (! chosen.isEmpty())
                    {
-                       seconds = (double) reader->lengthInSamples / reader->sampleRate;
-                       juce::AudioBuffer<float> buf ((int) reader->numChannels, 65536);
-                       for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += 65536)
-                       {
-                           auto n = (int) juce::jmin ((juce::int64) 65536, reader->lengthInSamples - pos);
-                           reader->read (&buf, 0, n, pos, true, true);
-                           for (int c = 0; c < buf.getNumChannels(); ++c)
-                           {
-                               auto* d = buf.getReadPointer (c);
-                               for (int i = 0; i < n; ++i)
-                               {
-                                   peak = juce::jmax (peak, (double) std::abs (d[i]));
-                                   sumSq += (double) d[i] * d[i];
-                               }
-                               samples += n;
-                           }
-                       }
+                       params.tracksToDo = te::toBitSet (chosen);
+                       // Muted tracks never sound; everything else keeps running so sidechains still work.
+                       for (auto* t : s.getTracks())
+                           if (! chosen.contains (t))
+                               params.tracksToProcessWhileMuted.add (t->itemID);
                    }
-                   auto rms = samples > 0 ? std::sqrt (sumSq / (double) samples) : 0.0;
-                   return CommandResult::success (obj ({ { "file", result.getFullPathName() }, { "seconds", seconds },
-                                                         { "peak_db", juce::Decibels::gainToDecibels (peak, -120.0) },
-                                                         { "rms_db", juce::Decibels::gainToDecibels (rms, -120.0) } }));
+
+                   // Nothing else may use the plugins while they render: drop the live audio graph first.
+                   job.start (params, file, startBeats, endBeats);
+
+                   if (a.boolean ("wait", false))
+                   {
+                       while (job.running.load())
+                           juce::MessageManager::getInstance()->runDispatchLoopUntil (50);   // the render may need the message thread
+                       return job.finish (s);
+                   }
+
+                   return CommandResult::success (obj ({ { "started", true }, { "file", file.getFullPathName() },
+                                                         { "note", "Rendering in the background. Poll get_export_status." } }));
+               } });
+
+    api.add ({ "get_export_status", "Progress of the running export, or the result (file, seconds, peak_db, rms_db) of the last one.",
+               Schema::object ({}), false,
+               [] (Session& s, const Args&)
+               {
+                   auto& job = exportJob();
+                   if (job.running.load())
+                       return CommandResult::success (obj ({ { "running", true }, { "progress", (double) job.progress.load() } }));
+                   return job.finish (s);
                } });
 
     api.add ({ "get_scenes", "Shows the clip grid: every scene (row) and, per track, the clip in that slot with its state (empty, stopped, queued, playing).",
