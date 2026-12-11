@@ -1,3 +1,5 @@
+#include <thread>
+#include <chrono>
 #include <csignal>
 #include "core/CommandApi.h"
 #include "core/ControlServer.h"
@@ -7,6 +9,12 @@
 
 namespace nova
 {
+/** Lets Nova open the audio device itself, so a misbehaving device can't freeze startup for good. */
+struct NovaEngineBehaviour : public te::EngineBehaviour
+{
+    bool autoInitialiseDeviceManager() override   { return false; }
+};
+
 class NovaApplication : public juce::JUCEApplication
 {
 public:
@@ -25,7 +33,7 @@ public:
         if (te::PluginManager::startChildProcessPluginScan (commandLine))
             return;
 
-        engine = std::make_unique<te::Engine> ("Nova", std::make_unique<AppUIBehaviour>(), nullptr);
+        engine = std::make_unique<te::Engine> ("Nova", std::make_unique<AppUIBehaviour>(), std::make_unique<NovaEngineBehaviour>());
         engine->getPluginManager().setUsesSeparateProcessForScanning (true);
         Appearance::get().load (&engine->getPropertyStorage().getPropertiesFile());
 
@@ -37,6 +45,8 @@ public:
             props.setValue ("nova.scanVersion", 2);
             props.saveIfNeeded();
         }
+        openAudioSafely();
+
         session = std::make_unique<Session> (*engine);
         api = std::make_unique<CommandApi> (*session);
         control = std::make_unique<ControlServer> (*api);   // lets nova-mcp (Claude Desktop) drive this window
@@ -46,6 +56,80 @@ public:
 
         if (commandLine.contains ("--demo"))
             buildDemoSong();
+
+        if (audioNotice.isNotEmpty())
+            juce::MessageManager::callAsync ([notice = audioNotice]
+            {
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Audio device", notice);
+            });
+    }
+
+    /** Opens the audio device with a safety net. Some drivers (virtual devices such as eqMac, interfaces that are
+        unplugged or asleep) never answer. If opening takes longer than the limit, a watchdog drops the saved device,
+        starts Nova again on the default output and quits this stuck copy. After two failed tries audio stays off
+        and Nova starts anyway, with a note saying so. */
+    void openAudioSafely()
+    {
+        auto& storage = engine->getPropertyStorage();
+        auto& props = storage.getPropertiesFile();
+        auto inProgress = props.getBoolValue ("nova.audioOpening", false);
+        auto hangs = props.getIntValue ("nova.audioHangs", 0);
+
+        juce::String savedName;
+        if (auto xml = storage.getXmlProperty (te::SettingID::audio_device_setup))
+            savedName = xml->getStringAttribute ("audioOutputDeviceName");
+
+        if (inProgress)
+        {
+            // The last start never finished opening audio: forget that device and use the default one.
+            storage.removeProperty (te::SettingID::audio_device_setup);
+            props.setValue ("nova.audioHangs", ++hangs);
+            audioNotice = "Nova could not open the audio device" + (savedName.isNotEmpty() ? " \"" + savedName + "\"" : juce::String())
+                          + " (it did not respond), so it switched to the default output. Choose another one under Options > Audio and MIDI Settings.";
+        }
+
+        if (hangs >= 2)
+        {
+            props.setValue ("nova.audioOpening", false);
+            props.saveIfNeeded();
+            audioNotice = "Audio is off: the audio devices did not respond on the last starts. Nova opened without sound. "
+                          "Check your audio interface, then choose a device under Options > Audio and MIDI Settings.";
+            return;
+        }
+
+        props.setValue ("nova.audioOpening", true);
+        props.saveIfNeeded();
+
+        std::atomic<bool> finished { false };
+        std::thread watchdog ([&finished, &props]
+        {
+            for (int i = 0; i < 100 && ! finished.load(); ++i)   // 10 seconds
+                std::this_thread::sleep_for (std::chrono::milliseconds (100));
+
+            if (! finished.load())
+            {
+                props.saveIfNeeded();   // nova.audioOpening stays set, so the next start drops the saved device
+                // "open -n" forces a fresh instance; plain startAsProcess would just re-activate this stuck one.
+               #if JUCE_MAC
+                juce::ChildProcess relaunch;
+                relaunch.start (juce::StringArray { "/usr/bin/open", "-n", juce::File::getSpecialLocation (juce::File::currentApplicationFile).getFullPathName() });
+               #else
+                juce::ChildProcess relaunch;
+                relaunch.start (juce::StringArray { juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName() });
+               #endif
+                std::this_thread::sleep_for (std::chrono::milliseconds (500));
+                std::_Exit (0);
+            }
+        });
+
+        engine->getDeviceManager().initialise (te::DeviceManager::defaultNumChannelsToOpen, te::DeviceManager::defaultNumChannelsToOpen);
+        finished = true;
+        watchdog.join();
+
+        props.setValue ("nova.audioOpening", false);
+        if (! inProgress)
+            props.setValue ("nova.audioHangs", 0);
+        props.saveIfNeeded();
     }
 
     // Finder "Open With" / double-click on a song. On macOS this arrives here both at launch and while running.
@@ -71,6 +155,8 @@ public:
             }
         }
     }
+
+    juce::String audioNotice;
 
     void shutdown() override
     {
