@@ -101,6 +101,8 @@ private:
 void registerCoreCommands (CommandApi&);
 /** A track's sends to return tracks: [{return, name, level_db}]. */
 juce::var describeSends (Session&, te::AudioTrack&);
+/** Registers the clip-grid (session view) commands. */
+void registerSessionCommands (CommandApi&);
 /** Registers group, return/send and sidechain commands. */
 void registerMixCommands (CommandApi&);
 /** Registers plugin and device-chain commands. */

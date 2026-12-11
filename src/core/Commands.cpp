@@ -12,12 +12,24 @@ using P = Schema::Property;
 using namespace detail;
 
 const P trackArg { "track", "integer", "Track index, 0 = first track (see get_song_state)", true };
-const P clipArg  { "clip", "integer", "Clip index on the track, ordered by start time", true };
+const P clipArg  { "clip", "integer", "Clip index on the track, ordered by start time. For a clip-grid clip pass scene instead and any clip number", true };
 
 std::vector<te::Clip*> sortedClips (te::AudioTrack& t)  { return Session::getClipsInOrder (t); }
 
 te::Clip* clipFrom (te::AudioTrack& t, const Args& a, juce::String& error)
 {
+    // With a "scene" argument the clip is the one in that clip-grid slot instead of an arrangement clip.
+    if (a.has ("scene"))
+    {
+        auto slots = t.getClipSlotList().getClipSlots();
+        auto scene = a.integer ("scene", -1);
+        if (juce::isPositiveAndBelow (scene, slots.size()))
+            if (auto* c = slots.getUnchecked (scene)->getClip())
+                return c;
+        error = "No clip in scene " + juce::String (scene) + " on track '" + t.getName() + "'";
+        return nullptr;
+    }
+
     auto clips = sortedClips (t);
     auto index = a.integer ("clip", -1);
 

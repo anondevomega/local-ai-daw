@@ -86,6 +86,7 @@ CommandApi::CommandApi (Session& s) : session (s), catalog (s.getEngine())
 {
     registerCoreCommands (*this);
     registerMixCommands (*this);
+    registerSessionCommands (*this);
     registerDeviceCommands (*this);
 }
 

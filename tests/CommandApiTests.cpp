@@ -287,6 +287,38 @@ public:
             expect (! api.execute ("set_sidechain", json (R"({"track": 1, "device": "Nope", "source_track": 0})")).ok);
         }
 
+        beginTest ("Clip grid (session view)");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi", "name": "Lead"})"));
+            api.execute ("create_track", json (R"({"kind": "audio", "name": "Vox"})"));
+            auto cs = api.execute ("create_scene", json (R"({"name": "Intro"})"));
+            expect (cs.ok, cs.error);
+            auto made = api.execute ("create_slot_clip", json (R"({"track": 0, "scene": 2, "length_beats": 8, "name": "Riff"})"));
+            expect (made.ok, made.error);
+            expect (! api.execute ("create_slot_clip", json (R"({"track": 0, "scene": 2, "length_beats": 8})")).ok);   // occupied
+            expect (! api.execute ("create_slot_clip", json (R"({"track": 1, "scene": 0, "length_beats": 4})")).ok);   // audio track
+
+            auto notes = api.execute ("write_notes", json (R"({"track": 0, "scene": 2, "clip": 0, "notes": [{"pitch": 60, "start": 0, "length": 1}, {"pitch": 64, "start": 1, "length": 1}]})"));
+            expect (notes.ok, notes.error);
+            expectEquals (api.execute ("get_notes", json (R"({"track": 0, "scene": 2, "clip": 0})")).data.size(), 2);
+
+            auto grid = api.execute ("get_scenes").data["scenes"];
+            expectEquals (grid.size(), 3);
+            expectEquals (grid[0]["name"].toString(), juce::String ("Intro"));
+            expect (! (bool) grid[2]["slots"][0]["empty"]);
+            expect ((bool) grid[0]["slots"][0]["empty"]);
+            expectEquals (grid[2]["slots"][0]["name"].toString(), juce::String ("Riff"));
+
+            expect (api.execute ("launch_clip", json (R"({"track": 0, "scene": 2})")).ok);
+            expect (! api.execute ("launch_clip", json (R"({"track": 0, "scene": 0})")).ok);   // empty slot
+            expect (api.execute ("launch_scene", json (R"({"scene": 2})")).ok);
+            expect (api.execute ("stop_all_clips").ok);
+            expect (api.execute ("delete_slot_clip", json (R"({"track": 0, "scene": 2})")).ok);
+            expect ((bool) api.execute ("get_scenes").data["scenes"][2]["slots"][0]["empty"]);
+            expect (api.execute ("delete_scene", json (R"({"scene": 0})")).ok);
+        }
+
         beginTest ("Plugin scan commands");
         {
             expect (! api.execute ("scan_plugins", json (R"({"format": "NoSuchFormat"})")).ok);

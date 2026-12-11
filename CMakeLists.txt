@@ -42,6 +42,7 @@ set(NOVA_CORE_SOURCES
     src/core/Commands.cpp
     src/core/DeviceCommands.cpp
     src/core/MixCommands.cpp
+    src/core/SessionCommands.cpp
     src/core/PluginCatalog.cpp
     src/core/ControlServer.cpp
     src/core/PluginScanService.cpp)
