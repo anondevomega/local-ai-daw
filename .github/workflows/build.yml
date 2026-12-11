@@ -61,4 +61,8 @@ jobs:
             gh release create latest-build --prerelease --title "Latest build" \
               --notes "Built automatically from main. Unsigned: right-click the app and choose Open the first time."
           gh release delete-asset latest-build Loopwright-macos-arm64.zip -y 2>/dev/null || true   # pre-rename asset
-          gh release upload latest-build build/Nova_artefacts/Release/Nova-macos-arm64.zip --clobber
+          for attempt in 1 2 3 4; do
+            gh release upload latest-build build/Nova_artefacts/Release/Nova-macos-arm64.zip --clobber && break
+            echo "upload failed (attempt $attempt), retrying"; sleep 15
+          done
+          gh release view latest-build --json assets --jq '.assets[].name' | grep -q Nova-macos-arm64.zip
