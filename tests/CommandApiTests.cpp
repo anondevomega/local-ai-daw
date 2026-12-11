@@ -166,6 +166,21 @@ public:
             expect (set.ok, set.error);
             expectWithinAbsoluteError ((double) set.data["value"], 0.25, 0.01);
 
+            // Presets: built-ins have no program list, but a sound can be saved and recalled
+            expect (! api.execute ("list_presets", json (R"({"track": 0, "device": 1})")).ok);
+            auto presetFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova-test.novapreset");
+            auto presetArgs = juce::JSON::parse ("{\"track\": 0, \"device\": 1, \"path\": " + juce::JSON::toString (presetFile.getFullPathName()) + "}");
+            expect (api.execute ("save_device_preset", presetArgs).ok);
+            expect (api.execute ("set_parameter", juce::JSON::parse (R"({"track": 0, "device": 1, "value": 0.9, "parameter": )"
+                                                                      + juce::JSON::toString (firstParam) + "}")).ok);
+            auto loaded = api.execute ("load_device_preset", presetArgs);
+            expect (loaded.ok, loaded.error);
+            auto after = api.execute ("get_parameters", json (R"({"track": 0, "device": 1})")).data["parameters"][0];
+            expectWithinAbsoluteError ((double) after["value"], 0.25, 0.02);
+            expect (! api.execute ("load_device_preset", juce::JSON::parse ("{\"track\": 0, \"device\": 0, \"path\": "
+                                                                              + juce::JSON::toString (presetFile.getFullPathName()) + "}")).ok);   // different plugin
+            presetFile.deleteFile();
+
             expect (api.execute ("move_device", json (R"({"track": 0, "device": 2, "to": 1})")).ok);
             devices = api.execute ("get_devices", json (R"({"track": 0})")).data;
             expect (devices[1]["name"].toString() != reverb.data["name"].toString());

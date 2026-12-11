@@ -260,6 +260,92 @@ void registerDeviceCommands (CommandApi& api)
                    return CommandResult::success (describeParameter (*ap, d->getAutomatableParameters().indexOf (ap)));
                } });
 
+    api.add ({ "list_presets", "Lists the presets (programs) a plugin exposes itself. Many VST3s expose only one; for those use save_device_preset/load_device_preset or open_device_window.",
+               Schema::object ({ trackArg, deviceArg }), false,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   auto* ep = dynamic_cast<te::ExternalPlugin*> (d);
+                   if (ep == nullptr)
+                       return CommandResult::failure ("Built-in devices have no preset list. Use get_parameters/set_parameter.");
+                   juce::Array<juce::var> out;
+                   for (int i = 0; i < ep->getNumPrograms(); ++i)
+                       out.add (obj ({ { "index", i }, { "name", ep->getProgramName (i) } }));
+                   return CommandResult::success (obj ({ { "current", ep->getCurrentProgram() }, { "presets", out } }));
+               } });
+
+    api.add ({ "set_preset", "Selects one of the plugin's own presets by index or name (see list_presets).",
+               Schema::object ({ trackArg, deviceArg, P { "preset", "string", "Preset index or (part of) its name", true } }), false,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   auto* ep = dynamic_cast<te::ExternalPlugin*> (d);
+                   if (ep == nullptr)
+                       return CommandResult::failure ("Built-in devices have no preset list.");
+                   auto want = a.get ("preset").toString().trim();
+                   int found = -1, n = ep->getNumPrograms();
+                   if (want.containsOnly ("0123456789") && want.isNotEmpty())
+                       found = want.getIntValue() < n ? want.getIntValue() : -1;
+                   for (int i = 0; found < 0 && i < n; ++i)
+                       if (ep->getProgramName (i).equalsIgnoreCase (want)) found = i;
+                   for (int i = 0; found < 0 && i < n; ++i)
+                       if (ep->getProgramName (i).containsIgnoreCase (want)) found = i;
+                   if (found < 0)
+                       return CommandResult::failure ("No preset matches '" + want + "'. Use list_presets.");
+                   ep->setCurrentProgram (found, true);
+                   return CommandResult::success (obj ({ { "index", found }, { "name", ep->getProgramName (found) } }));
+               } });
+
+    api.add ({ "save_device_preset", "Saves a device's complete sound (every setting, for any plugin) to a .novapreset file so it can be recalled later.",
+               Schema::object ({ trackArg, deviceArg, P { "path", "string", "Absolute file path ending in .novapreset", true } }), false,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   d->flushPluginStateToValueTree();
+                   auto xml = d->state.createXml();
+                   juce::File f (a.string ("path"));
+                   f.getParentDirectory().createDirectory();
+                   if (xml == nullptr || ! xml->writeTo (f))
+                       return CommandResult::failure ("Could not write " + f.getFullPathName());
+                   return CommandResult::success (obj ({ { "path", f.getFullPathName() }, { "device", d->getName() } }));
+               } });
+
+    api.add ({ "load_device_preset", "Loads a .novapreset file into a device of the same plugin, replacing its sound.",
+               Schema::object ({ trackArg, deviceArg, P { "path", "string", "Absolute path of a .novapreset file", true } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   juce::File f (a.string ("path"));
+                   auto xml = juce::parseXML (f);
+                   if (xml == nullptr)
+                       return CommandResult::failure ("Could not read " + f.getFullPathName());
+                   auto saved = juce::ValueTree::fromXml (*xml);
+                   if (saved.getProperty (te::IDs::type).toString() != d->state.getProperty (te::IDs::type).toString()
+                        || saved.getProperty (te::IDs::name).toString() != d->state.getProperty (te::IDs::name).toString())
+                       return CommandResult::failure ("That preset was saved from a different plugin (" + saved.getProperty (te::IDs::name).toString() + ").");
+                   for (auto& key : { te::IDs::state, te::IDs::programNum })
+                       if (saved.hasProperty (key))
+                           d->state.setProperty (key, saved[key], &d->edit.getUndoManager());
+                   d->restorePluginStateFromValueTree (saved);
+                   return CommandResult::success (obj ({ { "device", d->getName() } }));
+               } });
+
     api.add ({ "open_device_window", "Opens a device's own editor window on screen.",
                Schema::object ({ trackArg, deviceArg }), false,
                [] (Session& s, const Args& a)
