@@ -163,6 +163,13 @@ juce::String CommandApi::executeJson (const juce::String& callJson)
     return juce::JSON::toString (result.toVar(), true);
 }
 
+PluginScanService& CommandApi::getScanService()
+{
+    if (scanService == nullptr)
+        scanService = std::make_unique<PluginScanService> (session.getEngine());
+    return *scanService;
+}
+
 juce::var CommandApi::listTools() const
 {
     juce::Array<juce::var> tools;

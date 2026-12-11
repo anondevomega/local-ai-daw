@@ -236,6 +236,14 @@ public:
             expect (! api.execute ("delete_notes", json (R"({"track": 0, "clip": 0, "indexes": [5]})")).ok);
         }
 
+        beginTest ("Plugin scan commands");
+        {
+            expect (! api.execute ("scan_plugins", json (R"({"format": "NoSuchFormat"})")).ok);
+            auto status = api.execute ("get_scan_status");
+            expect (status.ok);
+            expect (! (bool) status.data["running"]);
+        }
+
         beginTest ("JSON bridge entry point");
         {
             auto out = juce::JSON::parse (api.executeJson (R"({"name": "set_tempo", "arguments": {"bpm": 92}})"));

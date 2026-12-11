@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PluginScanService.h"
 #include "Session.h"
 #include "PluginCatalog.h"
 
@@ -85,10 +86,12 @@ public:
 
     Session& getSession() noexcept          { return session; }
     PluginCatalog& getCatalog() noexcept    { return catalog; }
+    PluginScanService& getScanService();
 
 private:
     Session& session;
     PluginCatalog catalog;
+    std::unique_ptr<PluginScanService> scanService;
     std::vector<CommandSpec> commands;
 
     const CommandSpec* find (const juce::String&) const;

@@ -81,6 +81,24 @@ te::AutomatableParameter* parameterFrom (te::Plugin& p, const juce::var& which)
 
 juce::var describeParameter (te::AutomatableParameter& ap, int index)
 {
+    // AU/VST3 presets can change values without telling us, so read the plugin's live value first.
+    if (auto* ep = dynamic_cast<te::ExternalPlugin*> (ap.getPlugin()))
+        if (auto* inst = ep->getAudioPluginInstance())
+        {
+            juce::AudioProcessorParameter* live = nullptr;
+
+            for (auto* jp : inst->getParameters())
+                if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (jp))
+                    if (withId->paramID == ap.paramID)
+                        live = jp;
+
+            if (live == nullptr && inst->getParameters().size() == ep->getAutomatableParameters().size())
+                live = inst->getParameters()[index];
+
+            if (live != nullptr)
+                ap.setParameter (live->getValue(), juce::dontSendNotification);
+        }
+
     return obj ({ { "index", index },
                   { "id", ap.paramID },
                   { "name", ap.getParameterName() },
@@ -93,6 +111,26 @@ juce::var describeParameter (te::AutomatableParameter& ap, int index)
 void registerDeviceCommands (CommandApi& api)
 {
     auto* catalog = &api.getCatalog();
+
+    api.add ({ "scan_plugins", "Starts scanning installed plugins in the background (returns at once; poll get_scan_status). Each plugin is tested in a helper process and skipped if it crashes or hangs.",
+               Schema::object ({ P { "format", "string", "VST3 or AudioUnit", true },
+                                 P { "seconds_per_plugin", "integer", "Give up on a plugin after this long, default 60", false, range (10, 1800) },
+                                 P { "retry_skipped", "boolean", "Forget plugins skipped earlier and try them again" } }), false,
+               [&api] (Session& s, const Args& a)
+               {
+                   if (a.boolean ("retry_skipped", false))
+                       s.getEngine().getPluginManager().knownPluginList.clearBlacklistedFiles();
+                   auto r = api.getScanService().start (a.string ("format"), a.integer ("seconds_per_plugin", 60));
+                   return r.wasOk() ? CommandResult::success (api.getScanService().getStatus()) : CommandResult::failure (r.getErrorMessage());
+               } });
+
+    api.add ({ "get_scan_status", "Progress of the background plugin scan: current plugin, new plugins found, skipped ones and a log of recent files.",
+               Schema::object ({}), false,
+               [&api] (Session&, const Args&) { return CommandResult::success (api.getScanService().getStatus()); } });
+
+    api.add ({ "cancel_scan", "Stops the background plugin scan after the plugin it is testing.",
+               Schema::object ({}), false,
+               [&api] (Session&, const Args&) { api.getScanService().cancel(); return CommandResult::success(); } });
 
     api.add ({ "list_plugins",
                "Lists instruments and effects you can load: built-ins plus every scanned VST3 and Audio Unit. Filter by text and kind.",
