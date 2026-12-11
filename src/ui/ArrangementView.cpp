@@ -1,4 +1,5 @@
 #include "ArrangementView.h"
+#include "KeyUtil.h"
 #include "BrowserPanel.h"
 #include "Appearance.h"
 
@@ -814,10 +815,7 @@ bool ArrangementView::keyPressed (const juce::KeyPress& key)
 
     auto cmd = key.getModifiers().isCommandDown();
     // Match by key code so Cmd/Ctrl combinations work whatever character they produce.
-    auto code = key.getKeyCode();
-    auto ch = (code >= 'A' && code <= 'Z') ? (juce::juce_wchar) (code + 32)
-            : (code >= 1 && code <= 26) ? (juce::juce_wchar) ('a' + code - 1)       // some platforms report Ctrl+letter as a control code
-            : juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+    auto ch = keyLetter (key);
 
     if (cmd && ch == 'a')   { selectAllClips(); return true; }
     if (cmd && ch == 'd')   { duplicateSelection(); return true; }

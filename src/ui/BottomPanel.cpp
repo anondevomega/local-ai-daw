@@ -16,7 +16,7 @@ BottomPanel::BottomPanel (CommandApi& api) : devices (api), roll (api)
     showTab (Tab::devices);
 }
 
-void BottomPanel::showTab (Tab t)
+void BottomPanel::showTab (Tab t, bool takeFocus)
 {
     auto changed = t != tab;
     tab = t;
@@ -24,7 +24,7 @@ void BottomPanel::showTab (Tab t)
     roll.setVisible (t == Tab::notes);
     devicesTab.setToggleState (t == Tab::devices, juce::dontSendNotification);
     notesTab.setToggleState (t == Tab::notes, juce::dontSendNotification);
-    if (t == Tab::notes)
+    if (t == Tab::notes && takeFocus)
         roll.grabKeyboardFocus();
     if (changed && onTabChanged)
         onTabChanged();

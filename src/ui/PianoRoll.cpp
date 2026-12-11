@@ -1,4 +1,5 @@
 #include "PianoRoll.h"
+#include "KeyUtil.h"
 #include "Appearance.h"
 
 namespace nova
@@ -680,9 +681,9 @@ bool PianoRoll::keyPressed (const juce::KeyPress& key)
     auto perBar = (double) session().getBeatsPerBar();
 
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)  { deleteSelected(); return true; }
-    if (! cmd && (key.getTextCharacter() == 'b' || key.getTextCharacter() == 'B'))  { setDrawMode (! drawMode); return true; }
-    if (cmd && key.getTextCharacter() == 'a')                                    { selectAll(); return true; }
-    if (cmd && key.getTextCharacter() == 'd')                                    { duplicateSelected(); return true; }
+    if (! cmd && (keyLetter (key) == 'b'))  { setDrawMode (! drawMode); return true; }
+    if (cmd && keyLetter (key) == 'a')                                    { selectAll(); return true; }
+    if (cmd && keyLetter (key) == 'd')                                    { duplicateSelected(); return true; }
     if (key.getModifiers().isAltDown() && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+' || key.getTextCharacter() == '-'))
     {
         zoomRows (key.getTextCharacter() == '-' ? -2 : 2);

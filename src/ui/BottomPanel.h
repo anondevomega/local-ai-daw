@@ -16,7 +16,7 @@ public:
     DevicePanel devices;
     PianoRoll roll;
 
-    void showTab (Tab);
+    void showTab (Tab, bool takeFocus = true);
     Tab getTab() const noexcept     { return tab; }
     std::function<void()> onTabChanged, onToggleMaximise;
     void setMaximised (bool);

@@ -1,5 +1,6 @@
 #include <unistd.h>
 #include "MainComponent.h"
+#include "KeyUtil.h"
 #include "AppearanceDialog.h"
 
 namespace nova
@@ -168,7 +169,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     auto cmd = key.getModifiers().isCommandDown();
     auto shift = key.getModifiers().isShiftDown();
-    auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+    auto ch = keyLetter (key);
 
     if (key == juce::KeyPress::spaceKey)       { togglePlay(); return true; }
     if (cmd && shift && ch == 'f')             { setBottomMaximised (! bottomMaximised); return true; }
@@ -253,12 +254,12 @@ void MainComponent::selectionChanged()
     if (loc.ptr != nullptr && dynamic_cast<te::MidiClip*> (loc.ptr) != nullptr)
     {
         bottom.roll.setClip (clip);
-        bottom.showTab (BottomPanel::Tab::notes);
+        bottom.showTab (BottomPanel::Tab::notes, false);   // keep keyboard focus in the arrangement
     }
     else
     {
         bottom.roll.setClip ({});
-        bottom.showTab (BottomPanel::Tab::devices);
+        bottom.showTab (BottomPanel::Tab::devices, false);
     }
 
     // Like auto-arm: your MIDI keyboard plays the selected MIDI track's instrument.
