@@ -54,6 +54,9 @@ public:
     void setLiveMidiTrack (te::AudioTrack*);
     te::AudioTrack* getLiveMidiTrack() const    { return liveTrack; }
 
+    /** True while an export is rendering: the song must not be replaced or closed then. */
+    std::atomic<bool> renderInProgress { false };
+
     /** Plays a note on the live track from the computer keyboard (velocity 0 = note off). */
     void sendKeyboardNote (int note, int velocity);
     /** Re-reads the list of MIDI ports when something was plugged in or removed. Cheap; call from a timer. */

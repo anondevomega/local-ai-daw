@@ -118,7 +118,12 @@ void registerCoreCommands (CommandApi& api)
 
     api.add ({ "new_song", "Closes the current song and starts an empty one.",
                Schema::object ({}), false,
-               [] (Session& s, const Args&) { s.newSong(); return CommandResult::success (songState (s)); } });
+               [] (Session& s, const Args&)
+               {
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish before replacing the song");
+                   s.newSong();
+                   return CommandResult::success (songState (s)); } });
 
     api.add ({ "save_song", "Saves the song. Pass a path to save as a new file (.novasong).",
                Schema::object ({ P { "path", "string", "Absolute file path; omit to save in place" } }), false,
@@ -135,6 +140,8 @@ void registerCoreCommands (CommandApi& api)
                Schema::object ({ P { "path", "string", "Absolute path of a .novasong file", true } }), false,
                [] (Session& s, const Args& a)
                {
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish before opening another song");
                    auto r = s.openSong (juce::File (a.string ("path")));
                    return r.wasOk() ? CommandResult::success (songState (s)) : CommandResult::failure (r.getErrorMessage());
                } });

@@ -58,9 +58,13 @@ struct ExportJob
 
     ~ExportJob() { if (thread.joinable()) thread.join(); }
 
-    void start (te::Renderer::Parameters params, juce::File out, double, double)
+    Session* owner = nullptr;
+
+    void start (Session& s, te::Renderer::Parameters params, juce::File out, double, double)
     {
         renderStatus = std::make_unique<te::Edit::ScopedRenderStatus> (*params.edit, true);
+        owner = &s;
+        s.renderInProgress = true;
         if (thread.joinable())
             thread.join();
         running = true;
@@ -138,6 +142,7 @@ struct ExportJob
         {
             pendingRestore = false;
             renderStatus.reset();   // puts the edit back on the audio device
+            s.renderInProgress = false;
         }
         const juce::ScopedLock sl (lock);
         if (! hasResult)
@@ -237,7 +242,7 @@ void registerSessionCommands (CommandApi& api)
                    }
 
                    // Nothing else may use the plugins while they render: drop the live audio graph first.
-                   job.start (params, file, startBeats, endBeats);
+                   job.start (s, params, file, startBeats, endBeats);
 
                    if (a.boolean ("wait", false))
                    {
