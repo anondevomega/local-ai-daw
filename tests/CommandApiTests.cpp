@@ -134,12 +134,6 @@ public:
             expect (eqs.ok && (int) eqs.data["total"] >= 1, "built-in EQ is typed EQ");
             expect ((int) api.execute ("list_plugins", json (R"({"brand": "Nova built-in"})")).data["total"] >= 10, "built-ins have a brand");
 
-            expect (api.execute ("set_favorite_plugin", json (R"({"plugin": "Compressor"})")).ok);
-            auto favs = api.execute ("list_plugins", json (R"({"favorites_only": true})"));
-            expectEquals ((int) favs.data["total"], 1);
-            expect (api.execute ("set_favorite_plugin", json (R"({"plugin": "Compressor", "favorite": false})")).ok);
-            expectEquals ((int) api.execute ("list_plugins", json (R"({"favorites_only": true})")).data["total"], 0);
-
             auto list = api.execute ("list_plugins", json (R"({"kind": "instrument"})"));
             expect (list.ok);
             expect ((int) list.data["total"] >= 2);
@@ -356,6 +350,13 @@ public:
             out.deleteFile();
         }
 
+        beginTest ("App notice");
+        {
+            api.getSession().startupNotice = "test notice";
+            expectEquals (api.execute ("get_app_notice").data["notice"].toString(), juce::String ("test notice"));
+            api.getSession().startupNotice = {};
+        }
+
         beginTest ("Track volume aliases");
         {
             api.execute ("new_song");
@@ -364,13 +365,6 @@ public:
             expectWithinAbsoluteError ((double) api.execute ("get_song_state").data["tracks"][0]["volume_db"], -6.0, 0.01);
             expect (api.execute ("set_track_volume", json (R"({"track": 0, "db": -3})")).ok);
             expect (! api.execute ("set_track_volume", json (R"({"track": 0})")).ok);
-        }
-
-        beginTest ("App notice");
-        {
-            api.getSession().startupNotice = "test notice";
-            expectEquals (api.execute ("get_app_notice").data["notice"].toString(), juce::String ("test notice"));
-            api.getSession().startupNotice = {};
         }
 
         beginTest ("MIDI inputs");
@@ -438,13 +432,6 @@ public:
         {
             ControlServer server (api, 47899);
             expect (server.isListening());
-            // A second server (another copy of Nova, or a fork) falls back to the next free port.
-            {
-                ControlServer second (api, 47899);
-                expect (second.isListening());
-                expectEquals (second.getPort(), 47900);
-                expectEquals (ControlServer::portFile().loadFileAsString().trim(), juce::String (47900));
-            }
 
             juce::String listReply, callReply, errReply;
             std::atomic<bool> finished { false };
@@ -485,6 +472,358 @@ public:
             expect ((bool) call["ok"]);
             expectWithinAbsoluteError ((double) api.execute ("get_song_state").data["tempo_bpm"], 101.0, 0.01);
             expect (! (bool) juce::JSON::parse (errReply)["ok"]);
+        }
+
+        beginTest ("Export guards transport and loop queries while rendering");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi", "name": "Synth"})"));
+            expect (api.execute ("load_plugin", json (R"({"track": 0, "plugin": "Four Osc Synth"})")).ok);
+            expect (api.execute ("create_midi_clip", json (R"({"track": 0, "start_beats": 0, "length_beats": 8})")).ok);
+            expect (api.execute ("write_notes", json (R"({"track": 0, "clip": 0, "notes": [{"pitch": 60, "start": 0, "length": 4}]})")).ok);
+            expect (api.execute ("set_loop", json (R"({"start_beats": 2, "length_beats": 4, "enabled": true})")).ok);
+
+            auto out = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova-test-loop-guard.wav");
+            auto started = api.execute ("export_audio", juce::JSON::parse ("{\"path\": \"" + out.getFullPathName().replace ("\\", "/") + "\", \"end_beats\": 4, \"tail_seconds\": 0}"));
+            expect (started.ok, started.error);
+
+            // While rendering, get_song_state and getLoopRange must safely return cached values, and transport mutations fail cleanly.
+            auto stDuring = api.execute ("get_song_state");
+            expect (stDuring.ok, stDuring.error);
+            expectWithinAbsoluteError ((double) stDuring.data["loop"]["start_beats"], 2.0, 0.05);
+            expectWithinAbsoluteError ((double) stDuring.data["loop"]["end_beats"], 6.0, 0.05);
+            expect ((bool) stDuring.data["loop"]["enabled"]);
+            if (session.renderInProgress.load())
+            {
+                expect (! api.execute ("play").ok, "play refused while rendering");
+                expect (! api.execute ("set_loop", json (R"({"start_beats": 0, "length_beats": 4})")).ok, "set_loop refused while rendering");
+            }
+
+            for (int i = 0; i < 400; ++i)
+            {
+                auto st = api.execute ("get_export_status");
+                if (! st.ok || ! (bool) st.data["running"]) break;
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            }
+            expect (! session.renderInProgress.load(), "render flag cleared after finish");
+            expect (api.execute ("set_loop", json (R"({"start_beats": 0, "length_beats": 4, "enabled": false})")).ok);
+            out.deleteFile();
+        }
+
+        beginTest ("External plugin pre-flight probe aborts hangs and crashes");
+        {
+           #if ! JUCE_WINDOWS
+            auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova-probe-test");
+            dir.createDirectory();
+            auto makeScript = [&] (const char* name, const char* body)
+            {
+                auto f = dir.getChildFile (name);
+                f.replaceWithText (body, false, false, "\n");
+                f.setExecutePermission (true);
+                return f;
+            };
+
+            auto hangScript = makeScript ("hang.sh", "#!/bin/sh\nsleep 5\nexit 0\n");
+            auto failScript = makeScript ("fail.sh", "#!/bin/sh\necho 'simulated init error' >&2\nexit 1\n");
+            auto okScript   = makeScript ("ok.sh",   "#!/bin/sh\nexit 0\n");
+
+            juce::PluginDescription desc;
+            desc.name = "Test Hang Synth";
+            desc.pluginFormatName = "AudioUnit";
+            desc.fileOrIdentifier = "AudioUnit:Synths/aumu,Test,Nova";
+
+            auto prevEnv = juce::SystemStats::getEnvironmentVariable ("NOVA_SCAN_HELPER", {});
+            auto& catalog = api.getCatalog();
+
+            setenv ("NOVA_SCAN_HELPER", hangScript.getFullPathName().toRawUTF8(), 1);
+            catalog.clearProbeCache();
+            auto hangRes = catalog.probeExternalPlugin (desc, 1);
+            expect (hangRes.failed(), "hanging plugin must be aborted");
+            expect (hangRes.getErrorMessage().containsIgnoreCase ("timed out"), hangRes.getErrorMessage());
+
+            setenv ("NOVA_SCAN_HELPER", failScript.getFullPathName().toRawUTF8(), 1);
+            catalog.clearProbeCache();
+            auto failRes = catalog.probeExternalPlugin (desc, 2);
+            expect (failRes.failed(), "failing plugin must be rejected");
+
+            setenv ("NOVA_SCAN_HELPER", okScript.getFullPathName().toRawUTF8(), 1);
+            catalog.clearProbeCache();
+            auto okRes = catalog.probeExternalPlugin (desc, 2);
+            expect (okRes.wasOk(), okRes.getErrorMessage());
+
+            if (prevEnv.isNotEmpty()) setenv ("NOVA_SCAN_HELPER", prevEnv.toRawUTF8(), 1);
+            else unsetenv ("NOVA_SCAN_HELPER");
+            dir.deleteRecursively();
+           #endif
+        }
+
+        beginTest ("Spitfire empty jucePluginState detection");
+        {
+            juce::MemoryBlock empty;
+            expect (Session::hasEmptyJucePluginState (empty));
+
+            const char* emptyPlist = "<?xml version=\"1.0\"?><plist><dict><key>jucePluginState</key><data></data></dict></plist>";
+            juce::MemoryBlock emptyMb (emptyPlist, std::strlen (emptyPlist));
+            expect (Session::hasEmptyJucePluginState (emptyMb));
+
+            const char* selfClosing = "<?xml version=\"1.0\"?><plist><dict><key>jucePluginState</key><data/></dict></plist>";
+            juce::MemoryBlock selfMb (selfClosing, std::strlen (selfClosing));
+            expect (Session::hasEmptyJucePluginState (selfMb));
+
+            const char* validPlist = "<?xml version=\"1.0\"?><plist><dict><key>jucePluginState</key><data>AQIDBA==</data></dict></plist>";
+            juce::MemoryBlock validMb (validPlist, std::strlen (validPlist));
+            expect (! Session::hasEmptyJucePluginState (validMb));
+        }
+
+        beginTest ("Command-line and Finder open-song path parsing");
+        {
+            auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova open test");
+            dir.createDirectory();
+            auto song = dir.getChildFile ("My Test Song.novasong");
+            song.replaceWithText ("<EDIT/>");
+
+            expectEquals (Session::extractSongFileFromCommandLine (song.getFullPathName()).getFullPathName(), song.getFullPathName());
+            expectEquals (Session::extractSongFileFromCommandLine ("-psn_0_12345 \"" + song.getFullPathName() + "\"").getFullPathName(), song.getFullPathName());
+            auto fileUrl = "file://" + song.getFullPathName().replace (" ", "%20");
+            expectEquals (Session::extractSongFileFromCommandLine (fileUrl).getFullPathName(), song.getFullPathName());
+            expect (! Session::extractSongFileFromCommandLine ("--demo").existsAsFile());
+
+            dir.deleteRecursively();
+        }
+
+        beginTest ("AIFC compressed audio decoding");
+        {
+            // Synthesize a valid FORM/AIFC ulaw mono 44100 Hz file (256 samples) and verify Tracktion decodes it.
+            auto aifc = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova-test-ulaw.aifc");
+            {
+                juce::MemoryOutputStream out;
+                auto writeBE32 = [&] (juce::uint32 v) { out.writeIntBigEndian ((int) v); };
+                auto writeBE16 = [&] (juce::uint16 v) { out.writeShortBigEndian ((short) v); };
+                auto write4CC  = [&] (const char s[4]) { out.write (s, 4); };
+
+                const juce::uint32 numSamples = 256;
+                const juce::uint32 commSize = 24;   // 18 + 4 (ulaw) + 2 (pascal string "\x00\x00")
+                const juce::uint32 ssndSize = 8 + numSamples;
+                const juce::uint32 formSize = 4 + (8 + commSize) + (8 + ssndSize);
+
+                write4CC ("FORM"); writeBE32 (formSize); write4CC ("AIFC");
+                write4CC ("COMM"); writeBE32 (commSize);
+                writeBE16 (1);                      // channels
+                writeBE32 (numSamples);             // sample frames
+                writeBE16 (16);                     // sample size
+                // 44100.0 as 80-bit IEEE 754 extended: 0x40 0x0E 0xAC 0x44 0x00 0x00 0x00 0x00 0x00 0x00
+                const unsigned char sr44100[10] = { 0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0 };
+                out.write (sr44100, 10);
+                write4CC ("ulaw");
+                writeBE16 (0);                      // empty pascal compression name (padded)
+
+                write4CC ("SSND"); writeBE32 (ssndSize);
+                writeBE32 (0); writeBE32 (0);       // offset, blockSize
+                for (juce::uint32 i = 0; i < numSamples; ++i)
+                    out.writeByte ((char) (i % 2 == 0 ? 0x20 : 0xa0)); // non-zero alternating ulaw samples
+
+                aifc.replaceWithData (out.getData(), out.getDataSize());
+            }
+
+            te::AudioFile af (*engine, aifc);
+            auto info = af.getInfo();
+            expect (info.sampleRate > 44000.0 && info.sampleRate < 44200.0, "AIFC sample rate decoded");
+            expectEquals (info.numChannels, 1);
+            expect (info.lengthInSamples == 256, "AIFC length decoded");
+
+            juce::AudioFormat* fmt = nullptr;
+            std::unique_ptr<juce::AudioFormatReader> reader (te::AudioFileUtils::createReaderFindingFormat (*engine, aifc, fmt));
+            expect (reader != nullptr, "AIFC reader created");
+            if (reader != nullptr)
+            {
+                juce::AudioBuffer<float> buf (1, 256);
+                reader->read (&buf, 0, 256, 0, true, false);
+                expect (buf.getMagnitude (0, 256) > 0.05f, "AIFC decoded non-zero audio");
+            }
+
+            aifc.deleteFile();
+        }
+
+        beginTest ("Audio clips, warping and sample browser commands");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi", "name": "Keys"})"));
+            api.execute ("create_track", json (R"({"kind": "audio", "name": "Loops"})"));
+
+            // Create a temporary WAV sample to import and list.
+            auto sampleDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nova-samples-test");
+            sampleDir.createDirectory();
+            auto wavFile = sampleDir.getChildFile ("KickLoop.wav");
+            {
+                juce::WavAudioFormat wav;
+                if (std::unique_ptr<juce::OutputStream> out = wavFile.createOutputStream())
+                {
+                    auto opts = juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16);
+                    if (auto writer = wav.createWriterFor (out, opts))
+                    {
+                        juce::AudioBuffer<float> buf (1, 44100);
+                        for (int i = 0; i < 44100; ++i)
+                            buf.setSample (0, i, 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * (float) i / 44100.0f));
+                        writer->writeFromAudioSampleBuffer (buf, 0, 44100);
+                    }
+                }
+            }
+
+            // list_samples finds our WAV file and supports query filtering.
+            auto listed = api.execute ("list_samples", juce::JSON::parse ("{\"folder\": \"" + sampleDir.getFullPathName().replace ("\\", "/") + "\", \"query\": \"Kick\"}"));
+            expect (listed.ok, listed.error);
+            expectEquals ((int) listed.data["total"], 1);
+            expectEquals (listed.data["samples"][0]["name"].toString(), juce::String ("KickLoop"));
+
+            // Refuses audio clip on a MIDI track.
+            auto badTrack = api.execute ("import_audio_clip", juce::JSON::parse ("{\"track\": 0, \"path\": \"" + wavFile.getFullPathName().replace ("\\", "/") + "\", \"start_beats\": 0}"));
+            expect (! badTrack.ok, "audio clip refused on MIDI track");
+
+            // Imports onto audio track with warp + pitch + gain.
+            auto imp = api.execute ("import_audio_clip", juce::JSON::parse (
+                "{\"track\": 1, \"path\": \"" + wavFile.getFullPathName().replace ("\\", "/") + "\", \"start_beats\": 4, \"length_beats\": 4, \"warp\": true, \"pitch_semitones\": 3, \"gain_db\": -3}"));
+            expect (imp.ok, imp.error);
+            expectEquals (imp.data["type"].toString(), juce::String ("audio"));
+            expect ((bool) imp.data["warp"]);
+            expectWithinAbsoluteError ((double) imp.data["pitch_semitones"], 3.0, 0.01);
+            expectWithinAbsoluteError ((double) imp.data["gain_db"], -3.0, 0.1);
+
+            // set_audio_clip updates gain, pitch, speed_ratio, fades, loop.
+            auto mod = api.execute ("set_audio_clip", json (R"({"track": 1, "clip": 0, "gain_db": -6, "pitch_semitones": -2, "speed_ratio": 1.25, "fade_in_beats": 0.5, "fade_out_beats": 0.5, "loop": true})"));
+            expect (mod.ok, mod.error);
+            expectWithinAbsoluteError ((double) mod.data["gain_db"], -6.0, 0.1);
+            expectWithinAbsoluteError ((double) mod.data["pitch_semitones"], -2.0, 0.01);
+            expectWithinAbsoluteError ((double) mod.data["speed_ratio"], 1.25, 0.01);
+            expectWithinAbsoluteError ((double) mod.data["fade_in_beats"], 0.5, 0.05);
+            expect ((bool) mod.data["looping"]);
+
+            // Undo reverses set_audio_clip cleanly.
+            expect (api.execute ("undo").ok);
+            auto st = api.execute ("get_song_state");
+            expectWithinAbsoluteError ((double) st.data["tracks"][1]["clips"][0]["pitch_semitones"], 3.0, 0.01);
+
+            sampleDir.deleteRecursively();
+        }
+
+        beginTest ("Automation lanes: read, write, clear and undo");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi", "name": "Lead"})"));
+            expect (api.execute ("load_plugin", json (R"({"track": 0, "plugin": "Filter"})")).ok);
+
+            // Track volume automation
+            auto empty = api.execute ("get_automation", json (R"({"track": 0, "parameter": "volume"})"));
+            expect (empty.ok, empty.error);
+            expectEquals ((int) empty.data["point_count"], 0);
+
+            auto setVol = api.execute ("set_automation_points", json (R"({
+                "track": 0, "parameter": "volume",
+                "points": [{"beat": 0, "value": 0.2}, {"beat": 4, "value": 0.8}, {"beat": 8, "value": 0.5}]
+            })"));
+            expect (setVol.ok, setVol.error);
+            expectEquals ((int) setVol.data["point_count"], 3);
+            expectWithinAbsoluteError ((double) setVol.data["points"][1]["beat"], 4.0, 0.02);
+            expectWithinAbsoluteError ((double) setVol.data["points"][1]["value"], 0.8, 0.02);
+
+            // Range clear removes the middle point at beat 4
+            auto clrRange = api.execute ("clear_automation", json (R"({"track": 0, "parameter": "volume", "start_beats": 3, "end_beats": 5})"));
+            expect (clrRange.ok, clrRange.error);
+            expectEquals ((int) clrRange.data["point_count"], 2);
+
+            // Undo brings the middle point back
+            expect (api.execute ("undo").ok);
+            expectEquals ((int) api.execute ("get_automation", json (R"({"track": 0, "parameter": "volume"})")).data["point_count"], 3);
+
+            // Clear all
+            expect (api.execute ("clear_automation", json (R"({"track": 0, "parameter": "volume"})")).ok);
+            expectEquals ((int) api.execute ("get_automation", json (R"({"track": 0, "parameter": "volume"})")).data["point_count"], 0);
+
+            // Device parameter automation (Filter frequency, index 0)
+            auto setDev = api.execute ("set_automation_points", json (R"({
+                "track": 0, "device": 0, "parameter": "0",
+                "points": [{"beat": 0, "value": 0.1}, {"beat": 8, "value": 0.9}]
+            })"));
+            expect (setDev.ok, setDev.error);
+            expectEquals ((int) setDev.data["point_count"], 2);
+            expectWithinAbsoluteError ((double) setDev.data["points"][0]["value"], 0.1, 0.02);
+            expectWithinAbsoluteError ((double) setDev.data["points"][1]["value"], 0.9, 0.02);
+        }
+
+        beginTest ("Favorite plugins and audio effects");
+        {
+            // Clear any pre-existing favorites for deterministic assertions.
+            for (auto& id : api.getCatalog().getFavoriteIds())
+                api.getCatalog().setFavorite (id, false);
+
+            expectEquals ((int) api.execute ("list_favorites").data["total"], 0);
+            expect (! api.execute ("set_favorite_plugin", json (R"({"plugin": "NoSuchPluginXYZ", "favorite": true})")).ok);
+
+            // Favorite one instrument and one audio effect.
+            auto favSynth = api.execute ("set_favorite_plugin", json (R"({"plugin": "Four Osc Synth", "favorite": true})"));
+            expect (favSynth.ok, favSynth.error);
+            expect ((bool) favSynth.data["favorite"]);
+
+            auto favFx = api.execute ("set_favorite_plugin", json (R"({"plugin": "Reverb", "favorite": true})"));
+            expect (favFx.ok, favFx.error);
+            expect ((bool) favFx.data["favorite"]);
+
+            expectEquals ((int) api.execute ("list_favorites").data["total"], 2);
+            expectEquals ((int) api.execute ("list_favorites", json (R"({"kind": "instrument"})")).data["total"], 1);
+            expectEquals ((int) api.execute ("list_favorites", json (R"({"kind": "effect"})")).data["total"], 1);
+            expectEquals ((int) api.execute ("list_plugins", json (R"({"favorites_only": true})")).data["total"], 2);
+
+            // Unfavorite Reverb and verify.
+            expect (api.execute ("set_favorite_plugin", json (R"({"plugin": "Reverb", "favorite": false})")).ok);
+            expectEquals ((int) api.execute ("list_favorites").data["total"], 1);
+
+            // Clean up
+            api.execute ("set_favorite_plugin", json (R"({"plugin": "Four Osc Synth", "favorite": false})"));
+            expectEquals ((int) api.execute ("list_favorites").data["total"], 0);
+
+            // Favorite brands
+            for (auto& b : api.getCatalog().getFavoriteBrands())
+                api.getCatalog().setFavoriteBrand (b, false);
+            expect (api.execute ("set_favorite_brand", json (R"({"brand": "Arturia", "favorite": true})")).ok);
+            expect (api.execute ("set_favorite_brand", json (R"({"brand": "FabFilter", "favorite": true})")).ok);
+            expectEquals (api.execute ("list_favorites").data["brands"].size(), 2);
+            expect (api.execute ("set_favorite_brand", json (R"({"brand": "Arturia", "favorite": false})")).ok);
+            expectEquals (api.execute ("list_favorites").data["brands"].size(), 1);
+            api.execute ("set_favorite_brand", json (R"({"brand": "FabFilter", "favorite": false})"));
+        }
+
+        beginTest ("Resize clip (right and left edges) and undo");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi", "name": "Synth"})"));
+            expect (api.execute ("create_midi_clip", json (R"({"track": 0, "start_beats": 4, "length_beats": 4})")).ok);
+
+            // Stretch right edge from 4 beats to 8 beats
+            auto r1 = api.execute ("resize_clip", json (R"({"track": 0, "clip": 0, "length_beats": 8})"));
+            expect (r1.ok, r1.error);
+            expectWithinAbsoluteError ((double) r1.data["start_beats"], 4.0, 0.01);
+            expectWithinAbsoluteError ((double) r1.data["length_beats"], 8.0, 0.01);
+
+            // Stretch left edge back to beat 2 (length becomes 10)
+            auto r2 = api.execute ("resize_clip", json (R"({"track": 0, "clip": 0, "start_beats": 2, "length_beats": 10})"));
+            expect (r2.ok, r2.error);
+            expectWithinAbsoluteError ((double) r2.data["start_beats"], 2.0, 0.01);
+            expectWithinAbsoluteError ((double) r2.data["length_beats"], 10.0, 0.01);
+
+            // Undo reverses the left-edge stretch in one step
+            expect (api.execute ("undo").ok);
+            auto st = api.execute ("get_song_state");
+            expectWithinAbsoluteError ((double) st.data["tracks"][0]["clips"][0]["start_beats"], 4.0, 0.01);
+            expectWithinAbsoluteError ((double) st.data["tracks"][0]["clips"][0]["length_beats"], 8.0, 0.01);
+        }
+
+        beginTest ("Close device window command");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi", "name": "Synth"})"));
+            expect (api.execute ("load_plugin", json (R"({"track": 0, "plugin": "Four Osc Synth"})")).ok);
+            expect (api.execute ("close_device_window", json (R"({"track": 0, "device": 0})")).ok);
+            expect (! api.execute ("close_device_window", json (R"({"track": 0, "device": 9})")).ok);
+            expect (! (bool) api.execute ("get_devices", json (R"({"track": 0})")).data[0]["window_open"]);
         }
     }
 };

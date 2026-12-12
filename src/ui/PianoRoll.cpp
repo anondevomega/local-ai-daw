@@ -151,7 +151,12 @@ void PianoRoll::timerCallback()
 
     selection.removeIf ([] (const juce::ValueTree& v) { return ! v.getParent().isValid(); });
 
-    if (needsRepaint || session().getTransport().isPlaying())
+    auto [lo, hi] = session().getLiveMidiNoteMask();
+    bool liveChanged = (lo != lastLiveMaskLo || hi != lastLiveMaskHi);
+    lastLiveMaskLo = lo;
+    lastLiveMaskHi = hi;
+
+    if (needsRepaint || liveChanged || session().isPlaying())
     {
         needsRepaint = false;
         repaint();
@@ -220,6 +225,20 @@ void PianoRoll::paint (juce::Graphics& g)
     auto perBar = session().getBeatsPerBar();
     auto clipLen = mc->getLengthInBeats().inBeats();
     auto firstBeat = scrollBeats, lastBeat = xToBeat (getWidth());
+    const auto playBlue = juce::Colour (0xff2e8bff);
+    const bool isPlayingNow = session().isPlaying();
+    const double head = session().secondsToBeats (session().getTransportPosition().inSeconds()) - mc->getStartBeat().inBeats();
+
+    bool liveActive[128] {};
+    bool clipPlaying[128] {};
+    for (int p = 0; p < 128; ++p)
+        liveActive[p] = session().isLiveMidiNoteActive (p) || (drag.mode == Mode::keys && drag.keyPitch == p);
+
+    if (isPlayingNow && head >= 0.0 && head <= clipLen)
+        for (auto* n : mc->getSequence().getNotes())
+            if (head >= n->getStartBeat().inBeats() && head < n->getEndBeat().inBeats())
+                if (juce::isPositiveAndBelow (n->getNoteNumber(), 128))
+                    clipPlaying[n->getNoteNumber()] = true;
 
     g.saveState();
     g.reduceClipRegion (area);
@@ -232,6 +251,11 @@ void PianoRoll::paint (juce::Graphics& g)
         if (y > area.getBottom()) break;
         g.setColour (isBlackKey (pitch) ? Palette::background.withAlpha (0.5f) : Palette::panelRaised.withAlpha (0.28f));
         g.fillRect (area.getX(), y, area.getWidth(), rowHeight);
+        if (liveActive[pitch])
+        {
+            g.setColour (playBlue.withAlpha (0.24f));
+            g.fillRect (area.getX(), y, area.getWidth(), rowHeight);
+        }
         if (pitch % 12 == 0)
         {
             g.setColour (Palette::gridBar);
@@ -268,15 +292,16 @@ void PianoRoll::paint (juce::Graphics& g)
         if (! r.intersects (area))
             continue;
         auto sel = isSelected (*n);
+        bool sounding = isPlayingNow && head >= n->getStartBeat().inBeats() && head < n->getEndBeat().inBeats();
         auto vel = (float) n->getVelocity() / 127.0f;
-        auto c = colour.withMultipliedBrightness (0.7f + 0.5f * vel);
-        g.setColour (sel ? c.brighter (0.5f) : c);
+        auto c = sounding ? playBlue.brighter (0.15f) : colour.withMultipliedBrightness (0.7f + 0.5f * vel);
+        g.setColour (sel && ! sounding ? c.brighter (0.5f) : c);
         g.fillRoundedRectangle (r.toFloat(), 2.5f);
-        g.setColour (sel ? juce::Colours::white : colour.brighter (0.6f).withAlpha (0.8f));
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 2.5f, sel ? 1.6f : 1.0f);
+        g.setColour (sounding ? juce::Colours::white : sel ? juce::Colours::white : colour.brighter (0.6f).withAlpha (0.8f));
+        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 2.5f, (sel || sounding) ? 1.6f : 1.0f);
         if (r.getWidth() > 30)
         {
-            g.setColour (Palette::background.withAlpha (0.9f));
+            g.setColour (sounding ? juce::Colours::white : Palette::background.withAlpha (0.9f));
             g.setFont (juce::FontOptions (10.0f));
             g.drawText (pitchName (n->getNoteNumber()), r.reduced (3, 0), juce::Justification::centredLeft, false);
         }
@@ -300,7 +325,6 @@ void PianoRoll::paint (juce::Graphics& g)
     }
 
     // Playhead
-    auto head = session().secondsToBeats (session().getTransport().getPosition().inSeconds()) - mc->getStartBeat().inBeats();
     auto hx = beatToX (head);
     if (hx >= area.getX() && hx <= area.getRight())
     {
@@ -339,14 +363,22 @@ void PianoRoll::paint (juce::Graphics& g)
         if (y + rowHeight < keys.getY()) continue;
         if (y > keys.getBottom()) break;
         auto black = isBlackKey (pitch);
-        auto pressed = drag.mode == Mode::keys && drag.keyPitch == pitch;
-        g.setColour (pressed ? Appearance::accent() : black ? juce::Colour (0xff15171b) : juce::Colour (0xffd9dde3));
+        auto active = liveActive[pitch] || clipPlaying[pitch];
+        auto keyCol = liveActive[pitch] ? playBlue.brighter (0.15f)
+                    : clipPlaying[pitch] ? playBlue
+                    : black ? juce::Colour (0xff15171b) : juce::Colour (0xffd9dde3);
+        g.setColour (keyCol);
         g.fillRect (0, y, black ? keyWidth * 6 / 10 : keyWidth, rowHeight);
+        if (active && black)
+        {
+            g.setColour (playBlue.withAlpha (0.45f));
+            g.fillRect (keyWidth * 6 / 10, y, keyWidth - keyWidth * 6 / 10, rowHeight);
+        }
         g.setColour (Palette::outline);
         g.drawHorizontalLine (y + rowHeight - 1, 0.0f, (float) keyWidth);
         if (pitch % 12 == 0)
         {
-            g.setColour (Palette::background);
+            g.setColour (active ? juce::Colours::white : Palette::background);
             g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
             g.drawText (pitchName (pitch), 0, y, keyWidth - 4, rowHeight, juce::Justification::centredRight, false);
         }
@@ -721,17 +753,21 @@ bool PianoRoll::keyPressed (const juce::KeyPress& key)
     if (cmd && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+')) { pixelsPerBeat = juce::jmin (400.0, pixelsPerBeat * 1.25); repaint(); return true; }
     if (cmd && key.getTextCharacter() == '-')                                    { pixelsPerBeat = juce::jmax (12.0, pixelsPerBeat / 1.25); repaint(); return true; }
 
-    if (! selection.isEmpty() && ! cmd)
+    if (! selection.isEmpty())
     {
-        if (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey)
+        auto code = key.getKeyCode();
+        if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
         {
-            auto d = (key == juce::KeyPress::upKey ? 1 : -1) * (shift ? 12 : 1);
+            // Up/Down = 1 semitone; Shift+Up/Down or Cmd+Shift+Up/Down = 1 octave (12 semitones).
+            auto step = (shift || cmd) ? 12 : 1;
+            auto d = (code == juce::KeyPress::upKey ? 1 : -1) * step;
             editSelected (0.0, d, 0.0);
             return true;
         }
-        if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
+        if ((code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey) && ! cmd)
         {
-            auto d = (key == juce::KeyPress::rightKey ? 1.0 : -1.0) * (shift ? perBar : gridStep);
+            // Left/Right = 1 grid step; Shift+Left/Right = 1 bar.
+            auto d = (code == juce::KeyPress::rightKey ? 1.0 : -1.0) * (shift ? perBar : gridStep);
             editSelected (d, 0, 0.0);
             return true;
         }

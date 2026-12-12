@@ -78,6 +78,9 @@ private:
     /** Loads a plugin onto a track. track -2 = the selected track, -1 = a new track.
         Instruments without a suitable track get a new MIDI track named after them. */
     void loadPlugin (const juce::String& pluginId, int track);
+
+    /** Imports an audio sample onto an audio track (creating one if needed). */
+    void importSample (const juce::String& path, int track, double startBeats);
 };
 
 } // namespace nova

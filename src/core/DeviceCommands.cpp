@@ -40,6 +40,7 @@ juce::var describeDevice (te::Plugin& p, int index)
                     { "format", formatOf (p) },
                     { "kind", p.isSynth() ? "instrument" : "effect" },
                     { "enabled", p.isEnabled() },
+                    { "window_open", p.windowState != nullptr && p.windowState->isWindowShowing() },
                     { "parameter_count", p.getNumAutomatableParameters() } });
 
     if (ext != nullptr)
@@ -156,40 +157,29 @@ void registerDeviceCommands (CommandApi& api)
                    return CommandResult::success();
                } });
 
-    api.add ({ "set_favorite_plugin", "Stars or unstars a plugin in the browser's Favorites section (kept between launches).",
-               Schema::object ({ P { "plugin", "string", "Plugin id from list_plugins, or its name", true },
-                                 P { "favorite", "boolean", "true = star it, false = remove (default true)" } }), false,
-               [catalog] (Session&, const Args& a)
-               {
-                   auto entry = catalog->find (a.string ("plugin"));
-                   if (! entry.has_value())
-                       return CommandResult::failure ("No single plugin matches '" + a.string ("plugin") + "'. Use list_plugins to find its id.");
-                   catalog->setFavorite (entry->id, a.boolean ("favorite", true));
-                   return CommandResult::success (obj ({ { "plugin", entry->name }, { "favorite", a.boolean ("favorite", true) } }));
-               } });
-
     api.add ({ "list_plugins",
-               "Lists instruments and effects you can load: built-ins plus every scanned VST3 and Audio Unit. Filter by text and kind.",
+               "Lists instruments and effects you can load: built-ins plus every scanned VST3 and Audio Unit. Filter by text, kind or favorites.",
                Schema::object ({ P { "query", "string", "Text to match in name, vendor or category (optional)" },
                                  P { "kind", "string", "instrument, effect or any (default any)",
                                      false, obj ({ { "enum", juce::Array<juce::var> { "instrument", "effect", "any" } } }) },
-                                 P { "favorites_only", "boolean", "Only starred plugins" },
                                  P { "type", "string", "Type: Synth, Keys, Strings, Drums, Sampler, EQ, Compressor, Limiter, Sidechain, Reverb, Delay, Saturation, Filter, Modulation, Pitch, Utility, Other (optional)" },
                                  P { "brand", "string", "Brand/vendor, e.g. Arturia, u-he, FabFilter (optional)" },
+                                 P { "favorites_only", "boolean", "Only return favorited plugins and audio effects (default false)" },
                                  P { "limit", "integer", "Max results, default 100", false, range (1, 1000) } }), false,
                [catalog] (Session&, const Args& a)
                {
                    auto query = a.string ("query").trim();
                    auto kind = a.string ("kind", "any");
+                   auto favOnly = a.boolean ("favorites_only", false);
                    auto limit = a.integer ("limit", 100);
                    juce::Array<juce::var> out;
                    int total = 0;
 
                    for (auto& e : catalog->getEntries())
                    {
+                       if (favOnly && ! e.favorite) continue;
                        if (kind == "instrument" && ! e.instrument) continue;
                        if (kind == "effect" && e.instrument) continue;
-                       if (a.boolean ("favorites_only", false) && ! e.favorite) continue;
                        if (a.string ("type").isNotEmpty() && ! e.type.equalsIgnoreCase (a.string ("type"))) continue;
                        if (a.string ("brand").isNotEmpty() && ! e.brand.containsIgnoreCase (a.string ("brand"))) continue;
                        if (query.isNotEmpty() && ! (e.name.containsIgnoreCase (query) || e.vendor.containsIgnoreCase (query)
@@ -201,6 +191,57 @@ void registerDeviceCommands (CommandApi& api)
                    }
 
                    return CommandResult::success (obj ({ { "plugins", out }, { "total", total } }));
+               } });
+
+    api.add ({ "set_favorite_plugin",
+               "Marks or unmarks a plugin or audio effect as a favorite (persisted in Nova's browser Favorites section).",
+               Schema::object ({ P { "plugin", "string", "Plugin id from list_plugins, or its name", true },
+                                 P { "favorite", "boolean", "true to favorite, false to remove from favorites", true } }), false,
+               [catalog] (Session&, const Args& a)
+               {
+                   auto entry = catalog->find (a.string ("plugin"));
+                   if (! entry.has_value())
+                       return CommandResult::failure ("No single plugin matches '" + a.string ("plugin") + "'. Use list_plugins to find its id.");
+                   bool fav = a.boolean ("favorite", true);
+                   catalog->setFavorite (entry->id, fav);
+                   return CommandResult::success (obj ({ { "id", entry->id },
+                                                         { "name", entry->name },
+                                                         { "kind", entry->instrument ? "instrument" : "effect" },
+                                                         { "favorite", fav } }));
+               } });
+
+    api.add ({ "set_favorite_brand",
+               "Marks or unmarks a plugin brand/vendor as a favorite (persisted in Nova's browser Favorites section).",
+               Schema::object ({ P { "brand", "string", "Brand/vendor name, e.g. Arturia, FabFilter, Xfer Records", true },
+                                 P { "favorite", "boolean", "true to favorite, false to remove from favorites", true } }), false,
+               [catalog] (Session&, const Args& a)
+               {
+                   auto brand = a.string ("brand").trim();
+                   if (brand.isEmpty())
+                       return CommandResult::failure ("brand must not be empty");
+                   bool fav = a.boolean ("favorite", true);
+                   catalog->setFavoriteBrand (brand, fav);
+                   return CommandResult::success (obj ({ { "brand", brand }, { "favorite", fav } }));
+               } });
+
+    api.add ({ "list_favorites",
+               "Lists all favorited plugins, audio effects, and brands, optionally filtered by kind (instrument, effect, any).",
+               Schema::object ({ P { "kind", "string", "instrument, effect or any (default any)",
+                                     false, obj ({ { "enum", juce::Array<juce::var> { "instrument", "effect", "any" } } }) } }), false,
+               [catalog] (Session&, const Args& a)
+               {
+                   auto kind = a.string ("kind", "any");
+                   juce::Array<juce::var> out, brands;
+                   for (auto& e : catalog->getEntries())
+                   {
+                       if (! e.favorite) continue;
+                       if (kind == "instrument" && ! e.instrument) continue;
+                       if (kind == "effect" && e.instrument) continue;
+                       out.add (e.toVar());
+                   }
+                   for (auto& b : catalog->getFavoriteBrands())
+                       brands.add (b);
+                   return CommandResult::success (obj ({ { "plugins", out }, { "brands", brands }, { "total", out.size() } }));
                } });
 
     api.add ({ "load_plugin",
@@ -221,20 +262,25 @@ void registerDeviceCommands (CommandApi& api)
                    if (entry->instrument && Session::getKind (*t) != TrackKind::midi)
                        return CommandResult::failure ("'" + entry->name + "' is an instrument; load it on a MIDI track");
 
+                   juce::String loadErr;
+                   auto plugin = catalog->create (s.getEdit(), *entry, loadErr);
+                   if (plugin == nullptr)
+                       return CommandResult::failure (loadErr.isNotEmpty() ? loadErr : "Could not create '" + entry->name + "'");
+
                    if (entry->instrument && a.boolean ("replace", true))
                        for (auto* d : Session::getDevices (*t))
                            if (d->isSynth())
                                d->deleteFromParent();
-
-                   auto plugin = catalog->create (s.getEdit(), *entry);
-                   if (plugin == nullptr)
-                       return CommandResult::failure ("Could not create '" + entry->name + "'");
 
                    t->pluginList.insertPlugin (plugin, Session::getInsertIndex (*t, entry->instrument), nullptr);
 
                    if (auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin.get()))
                        if (ext->getAudioPluginInstance() == nullptr)
                            return CommandResult::failure ("'" + entry->name + "' failed to load: " + ext->getLoadError());
+
+                   // Ensure the audio graph rebuilds immediately so instruments/effects start processing right away.
+                   s.getEdit().getTransport().ensureContextAllocated();
+                   s.getEdit().restartPlayback();
 
                    auto devices = Session::getDevices (*t);
                    return CommandResult::success (describeDevice (*plugin, devices.indexOf (plugin.get())));
@@ -393,7 +439,7 @@ void registerDeviceCommands (CommandApi& api)
                    FAIL_IF_NULL (t)
                    auto* d = deviceFrom (*t, a, error);
                    FAIL_IF_NULL (d)
-                   d->flushPluginStateToValueTree();
+                   Session::flushPluginState (*d);
                    auto xml = d->state.createXml();
                    juce::File f (a.string ("path"));
                    f.getParentDirectory().createDirectory();
@@ -436,6 +482,20 @@ void registerDeviceCommands (CommandApi& api)
                    auto* d = deviceFrom (*t, a, error);
                    FAIL_IF_NULL (d)
                    d->showWindowExplicitly();
+                   return CommandResult::success();
+               } });
+
+    api.add ({ "close_device_window", "Closes a device's editor window if it is open.",
+               Schema::object ({ trackArg, deviceArg }), false,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* d = deviceFrom (*t, a, error);
+                   FAIL_IF_NULL (d)
+                   if (d->windowState != nullptr)
+                       d->windowState->closeWindowExplicitly();
                    return CommandResult::success();
                } });
 }

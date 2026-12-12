@@ -1,4 +1,5 @@
 #include "PluginWindow.h"
+#include "../core/Session.h"
 
 namespace nova
 {
@@ -120,7 +121,7 @@ PluginWindow::PluginWindow (te::Plugin& p)
 PluginWindow::~PluginWindow()
 {
     trackBounds = false;
-    plugin.edit.flushPluginStateIfNeeded (plugin);
+    Session::flushPluginState (plugin);
     setEditor (nullptr);
 }
 

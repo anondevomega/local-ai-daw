@@ -60,8 +60,23 @@ public:
     /** Things the user should know about the last start (a device that hung, a frozen run); get_app_notice reports it. */
     juce::String startupNotice;
 
+    /** Snapshots transport state before detaching the edit for offline render, and restores normal queries after. */
+    void beginRender();
+    void endRender();
+
+    /** Render-safe transport queries: return cached values while renderInProgress is true so timers/UI/commands
+        never touch a detached TransportControl. */
+    te::TimeRange getLoopRange() const;
+    bool isLooping() const;
+    te::TimePosition getTransportPosition() const;
+    bool isPlaying() const;
+    bool isRecording() const;
+
     /** Plays a note on the live track from the computer keyboard (velocity 0 = note off). */
     void sendKeyboardNote (int note, int velocity);
+    /** Live MIDI note-on state (from physical MIDI controllers or computer keyboard), lock-free. */
+    bool isLiveMidiNoteActive (int note) const noexcept;
+    std::pair<uint64_t, uint64_t> getLiveMidiNoteMask() const noexcept;
     /** Re-reads the list of MIDI ports when something was plugged in or removed. Cheap; call from a timer. */
     void refreshMidiPorts();
     /** Names, enabled state and whether each is a real port or Nova's computer keyboard. */
@@ -86,11 +101,29 @@ public:
     void setViewInfo (juce::var v)      { viewInfo = std::move (v); }
     juce::var getViewInfo() const       { return viewInfo; }
 
+    /** Flushes a plugin's state to its ValueTree, retrying directly on the message thread without suspending
+        processing if an AU/VST3 (such as Spitfire LABS / BBC SO) returns an empty jucePluginState, and never
+        overwriting a previously captured valid state with an empty one. */
+    static void flushPluginState (te::Plugin&);
+    static bool hasEmptyJucePluginState (const juce::MemoryBlock&);
+
+    /** Parses a command line or macOS Finder open-file string and returns the first existing .novasong/.lwsong file. */
+    static juce::File extractSongFileFromCommandLine (const juce::String& commandLine);
+
 private:
     te::AudioTrack* liveTrack = nullptr;
     juce::StringArray userDisabledMidi;
     int knownMidiPorts = -1;
     juce::var viewInfo;
+    mutable te::TimeRange cachedLoopRange;
+    mutable bool cachedLooping = false;
+    mutable te::TimePosition cachedPosition;
+    std::atomic<uint64_t> liveNotesLo { 0 }, liveNotesHi { 0 };
+    void setLiveNoteBit (int note, bool on) noexcept;
+    void attachMidiMonitors();
+    void detachMidiMonitors();
+    struct LiveMidiMonitor;
+    std::unique_ptr<LiveMidiMonitor> midiMonitor;
     te::Engine& engine;
     std::unique_ptr<te::Edit> edit;
     juce::ListenerList<Listener> listeners;

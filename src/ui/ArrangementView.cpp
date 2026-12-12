@@ -85,6 +85,15 @@ public:
         g.setColour (Appearance::accent());
         g.drawRect (v, 1);
 
+        // Subtle grab handles on left/right edges so the draggable viewport window reads clearly.
+        if (v.getWidth() >= 14)
+        {
+            g.setColour (Appearance::accent().brighter (0.25f));
+            const float cy = (float) v.getCentreY();
+            g.fillRoundedRectangle ((float) v.getX() + 2.0f, cy - 5.0f, 2.0f, 10.0f, 1.0f);
+            g.fillRoundedRectangle ((float) v.getRight() - 4.0f, cy - 5.0f, 2.0f, 10.0f, 1.0f);
+        }
+
         auto px = beatToX (owner.playheadBeats());
         g.setColour (Palette::text);
         g.drawVerticalLine (px, (float) a.getY(), (float) a.getBottom());
@@ -94,54 +103,124 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        auto v = viewRect();
-        mode = std::abs (e.x - v.getX()) < 6 ? leftEdge : std::abs (e.x - v.getRight()) < 6 ? rightEdge : v.contains (e.getPosition()) ? move : jump;
-        grabOffset = xToBeat (e.x) - owner.xToBeats (owner.viewport.getViewPositionX() + headerWidth);
-        if (mode == jump)
+        auto a = area();
+        if (e.x < a.getX())
         {
-            // Centre the view on the clicked spot.
-            grabOffset = (owner.xToBeats (owner.viewport.getViewPositionX() + owner.viewport.getViewWidth()) - owner.xToBeats (owner.viewport.getViewPositionX() + headerWidth)) / 2.0;
+            mode = none;
+            return;
+        }
+
+        auto v = viewRect();
+        auto& vp = owner.viewport;
+        auto availPx = (double) juce::jmax (100, vp.getViewWidth() - headerWidth);
+        auto firstVisible = owner.xToBeats (vp.getViewPositionX() + headerWidth);
+        auto visBeats = availPx / juce::jmax (0.1, owner.pixelsPerBeat);
+
+        dragStartY = e.y;
+        dragStartPpb = owner.pixelsPerBeat;
+
+        // Only treat edge hits as resize when the box isn't too narrow to grab.
+        const int edgeTol = v.getWidth() >= 18 ? 6 : 3;
+        if (std::abs (e.x - v.getX()) < edgeTol)
+        {
+            mode = leftEdge;
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+        }
+        else if (std::abs (e.x - v.getRight()) < edgeTol)
+        {
+            mode = rightEdge;
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+        }
+        else if (v.contains (e.getPosition()))
+        {
             mode = move;
+            anchorFrac = juce::jlimit (0.0, 1.0, (xToBeat (e.x) - firstVisible) / juce::jmax (0.001, visBeats));
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        }
+        else
+        {
+            // Clicked outside the visible box: centre on the clicked beat and allow immediate pan/zoom.
+            mode = move;
+            anchorFrac = 0.5;
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
             mouseDrag (e);
         }
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (mode == none)
+            return;
+
         auto beat = xToBeat (e.x);
         auto& vp = owner.viewport;
+        auto availPx = (double) juce::jmax (100, vp.getViewWidth() - headerWidth);
         auto firstVisible = owner.xToBeats (vp.getViewPositionX() + headerWidth);
         auto lastVisible = owner.xToBeats (vp.getViewPositionX() + vp.getViewWidth());
 
         if (mode == move)
         {
-            vp.setViewPosition (juce::jmax (0, owner.beatsToX (juce::jmax (0.0, beat - grabOffset)) - headerWidth), vp.getViewPositionY());
+            // Ableton-style overview drag: vertical drags zoom in (down) / out (up)
+            // while horizontal drags pan the viewport smoothly across the arrangement.
+            auto dy = e.y - dragStartY;
+            if (std::abs (dy) >= 2)
+            {
+                owner.pixelsPerBeat = juce::jlimit (2.0, 240.0, dragStartPpb * std::pow (1.016, (double) dy));
+                owner.updateContentSize();
+            }
+
+            auto newVisBeats = availPx / juce::jmax (0.1, owner.pixelsPerBeat);
+            auto targetFirst = juce::jmax (0.0, beat - anchorFrac * newVisBeats);
+            vp.setViewPosition (juce::jmax (0, owner.beatsToX (targetFirst) - headerWidth), vp.getViewPositionY());
         }
         else if (mode == leftEdge || mode == rightEdge)
         {
             auto first = mode == leftEdge ? juce::jmin (beat, lastVisible - 1.0) : firstVisible;
             auto last  = mode == rightEdge ? juce::jmax (beat, firstVisible + 1.0) : lastVisible;
-            auto avail = (double) juce::jmax (100, vp.getViewWidth() - headerWidth);
-            owner.pixelsPerBeat = juce::jlimit (2.0, 240.0, avail / juce::jmax (1.0, last - first));
+            owner.pixelsPerBeat = juce::jlimit (2.0, 240.0, availPx / juce::jmax (1.0, last - first));
             owner.updateContentSize();
             vp.setViewPosition (juce::jmax (0, owner.beatsToX (juce::jmax (0.0, first)) - headerWidth), vp.getViewPositionY());
         }
         owner.needsUpdate = true;
         repaint();
+        owner.viewport.repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        mode = none;
+        mouseMove (e);
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (e.x >= area().getX())
+            owner.fitAll();
     }
 
     void mouseMove (const juce::MouseEvent& e) override
     {
+        auto a = area();
+        if (e.x < a.getX())
+        {
+            setMouseCursor (juce::MouseCursor::NormalCursor);
+            return;
+        }
         auto v = viewRect();
-        setMouseCursor (std::abs (e.x - v.getX()) < 6 || std::abs (e.x - v.getRight()) < 6 ? juce::MouseCursor::LeftRightResizeCursor
-                                                                                           : juce::MouseCursor::NormalCursor);
+        const int edgeTol = v.getWidth() >= 18 ? 6 : 3;
+        if (std::abs (e.x - v.getX()) < edgeTol || std::abs (e.x - v.getRight()) < edgeTol)
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+        else
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     }
 
 private:
-    enum Mode { jump, move, leftEdge, rightEdge };
+    enum Mode { none, move, leftEdge, rightEdge };
     ArrangementView& owner;
-    Mode mode = jump;
-    double grabOffset = 0;
+    Mode mode = none;
+    int dragStartY = 0;
+    double dragStartPpb = 24.0;
+    double anchorFrac = 0.5;
 };
 
 class ArrangementView::Ruler : public juce::Component
@@ -156,16 +235,26 @@ public:
         auto origin = headerWidth - viewX;
         auto& s = owner.session();
         auto perBar = s.getBeatsPerBar();
-        auto& tc = s.getTransport();
 
-        // Loop region
-        auto loop = tc.getLoopRange();
+        // Everything to the right of the header is clipped so scrolled bars/loops don't bleed over "Arrangement"
+        g.saveState();
+        g.reduceClipRegion (juce::Rectangle<int> (headerWidth, 0, getWidth() - headerWidth, getHeight()));
+
+        // Loop brace bar (10px tall, easy to grab/resize/slide)
+        auto loop = s.getLoopRange();
         if (loop.getLength().inSeconds() > 0.0)
         {
             auto x1 = origin + (int) (s.secondsToBeats (loop.getStart().inSeconds()) * owner.pixelsPerBeat);
             auto x2 = origin + (int) (s.secondsToBeats (loop.getEnd().inSeconds()) * owner.pixelsPerBeat);
-            g.setColour (Appearance::accent().withAlpha (tc.looping.get() ? 0.35f : 0.12f));
-            g.fillRect (juce::Rectangle<int> (x1, 0, x2 - x1, 6));
+            auto br = juce::Rectangle<float> ((float) x1, 1.0f, (float) juce::jmax (4, x2 - x1), 9.0f);
+            auto on = s.isLooping();
+            g.setColour (Appearance::accent().withAlpha (on ? 0.45f : 0.16f));
+            g.fillRoundedRectangle (br, 3.0f);
+            g.setColour (Appearance::accent().withAlpha (on ? 0.90f : 0.35f));
+            g.drawRoundedRectangle (br, 3.0f, 1.0f);
+            // Crisp left/right end handles
+            g.fillRect ((float) x1, 1.0f, 2.5f, 9.0f);
+            g.fillRect ((float) x2 - 2.5f, 1.0f, 2.5f, 9.0f);
         }
 
         // Bar numbers
@@ -183,41 +272,203 @@ public:
                 continue;
 
             g.setColour (Palette::gridBar);
-            g.drawVerticalLine (x, (float) getHeight() - 8.0f, (float) getHeight());
+            g.drawVerticalLine (x, (float) getHeight() - 7.0f, (float) getHeight());
             g.setColour (Palette::textDim);
-            g.drawText (juce::String (bar + 1), x + 3, 6, 40, getHeight() - 8, juce::Justification::centredLeft, false);
+            g.drawText (juce::String (bar + 1), x + 3, 10, 40, getHeight() - 11, juce::Justification::centredLeft, false);
         }
 
-        // Playhead marker
+        // Playhead marker triangle (clickable & draggable right back to bar 1 / loop start)
         auto px = origin + (int) (owner.playheadBeats() * owner.pixelsPerBeat);
-        if (px >= headerWidth)
+        if (px >= headerWidth - 6)
         {
             juce::Path tri;
-            tri.addTriangle ((float) px - 5.0f, 0.0f, (float) px + 5.0f, 0.0f, (float) px, 8.0f);
+            tri.addTriangle ((float) px - 6.0f, 0.0f, (float) px + 6.0f, 0.0f, (float) px, 10.0f);
             g.setColour (Palette::text);
             g.fillPath (tri);
         }
+        g.restoreState();
 
         g.setColour (Palette::textDim);
-        g.drawText ("Arrangement", 10, 0, headerWidth - 10, getHeight(), juce::Justification::centredLeft, false);
+        g.drawText ("Arrangement", 10, 0, headerWidth - 58, getHeight(), juce::Justification::centredLeft, false);
+
+        // Automation mode toggle pill (Ableton 'A' shortcut)
+        auto autoRect = autoButtonRect().toFloat();
+        g.setColour (owner.automationMode ? Appearance::accent() : Palette::panelRaised.withAlpha (0.85f));
+        g.fillRoundedRectangle (autoRect, 4.0f);
+        g.setColour (owner.automationMode ? Appearance::accent().brighter (0.3f) : Palette::outline);
+        g.drawRoundedRectangle (autoRect, 4.0f, 1.0f);
+        g.setColour (owner.automationMode ? Palette::background : Palette::textDim);
+        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.drawText ("A", autoRect, juce::Justification::centred, false);
+
         g.setColour (Palette::outline);
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
     }
 
-    void mouseDown (const juce::MouseEvent& e) override   { seek (e); }
-    void mouseDrag (const juce::MouseEvent& e) override   { seek (e); }
-
-private:
-    ArrangementView& owner;
-
-    void seek (const juce::MouseEvent& e)
+    void mouseMove (const juce::MouseEvent& e) override
     {
-        if (e.x < headerWidth)
+        if (e.x < headerWidth - 6)
+        {
+            setMouseCursor (juce::MouseCursor::NormalCursor);
             return;
-        auto beats = owner.xToBeats (e.x + owner.viewport.getViewPositionX());
-        owner.api.execute ("set_position", args ({ { "beats", juce::jmax (0.0, std::round (beats * 4.0) / 4.0) } }));
+        }
+        auto hit = hitTestRuler (e.getPosition());
+        if (hit == RulerMode::loopLeft || hit == RulerMode::loopRight)
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+        else if (hit == RulerMode::loopMove || hit == RulerMode::scrubPlayhead)
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        else
+            setMouseCursor (juce::MouseCursor::NormalCursor);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (autoButtonRect().contains (e.getPosition()))
+        {
+            owner.setAutomationMode (! owner.automationMode);
+            return;
+        }
+        if (e.x < headerWidth - 6)
+            return;
+
+        auto& s = owner.session();
+        auto loop = s.getLoopRange();
+        loopOrigStart = s.secondsToBeats (loop.getStart().inSeconds());
+        loopOrigEnd   = s.secondsToBeats (loop.getEnd().inSeconds());
+        auto rawBeat  = juce::jmax (0.0, owner.xToBeats (e.x + owner.viewport.getViewPositionX()));
+        rulerAnchorBeat = std::round (rawBeat * 4.0) / 4.0;
+        loopGrabOffset  = rawBeat - loopOrigStart;
+        rulerDragging = false;
+
+        mode = hitTestRuler (e.getPosition());
+        if (mode == RulerMode::scrubPlayhead)
+        {
+            owner.playheadScrubbing = true;
+            owner.playheadScrubBeat = rulerAnchorBeat;
+            owner.viewport.repaint();
+        }
+        else if (mode == RulerMode::seekOrDrawLoop)
+        {
+            owner.api.execute ("set_position", args ({ { "beats", rulerAnchorBeat } }));
+        }
+
         repaint();
     }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        auto snap = e.mods.isAltDown() ? 0.25 : 1.0;
+        // Allow dragging slightly into the left header margin to cleanly snap all the way back to beat 0.
+        auto curRaw = juce::jmax (0.0, owner.xToBeats (e.x + owner.viewport.getViewPositionX()));
+        auto cur = std::round (curRaw / snap) * snap;
+
+        if (mode == RulerMode::scrubPlayhead)
+        {
+            // Preview silently during drag; commit set_position once on mouseUp so swiping never triggers audio.
+            owner.playheadScrubBeat = e.x <= headerWidth + 4 ? 0.0 : cur;
+            owner.viewport.repaint();
+            repaint();
+            return;
+        }
+
+        if (mode == RulerMode::loopLeft)
+        {
+            auto newStart = juce::jlimit (0.0, juce::jmax (0.0, loopOrigEnd - 0.25), e.x <= headerWidth + 4 ? 0.0 : cur);
+            owner.api.execute ("set_loop", args ({ { "start_beats", newStart }, { "length_beats", loopOrigEnd - newStart }, { "enabled", true } }));
+            repaint();
+            return;
+        }
+
+        if (mode == RulerMode::loopRight)
+        {
+            auto newEnd = juce::jmax (loopOrigStart + 0.25, cur);
+            owner.api.execute ("set_loop", args ({ { "start_beats", loopOrigStart }, { "length_beats", newEnd - loopOrigStart }, { "enabled", true } }));
+            repaint();
+            return;
+        }
+
+        if (mode == RulerMode::loopMove)
+        {
+            auto len = juce::jmax (0.25, loopOrigEnd - loopOrigStart);
+            auto newStart = juce::jmax (0.0, std::round ((curRaw - loopGrabOffset) / snap) * snap);
+            owner.api.execute ("set_loop", args ({ { "start_beats", newStart }, { "length_beats", len }, { "enabled", true } }));
+            repaint();
+            return;
+        }
+
+        if (e.getDistanceFromDragStartX() > 5 || rulerDragging)
+        {
+            rulerDragging = true;
+            auto lo = juce::jmin (rulerAnchorBeat, cur);
+            auto hi = juce::jmax (rulerAnchorBeat, cur);
+            if (hi - lo >= 0.25)
+                owner.api.execute ("set_loop", args ({ { "start_beats", lo }, { "length_beats", hi - lo }, { "enabled", true } }));
+            repaint();
+        }
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (e.x < headerWidth - 6)
+            return;
+        auto& s = owner.session();
+        auto loop = s.getLoopRange();
+        double target = (loop.getLength().inSeconds() > 0.0 && e.y <= 12)
+                        ? s.secondsToBeats (loop.getStart().inSeconds())
+                        : 0.0;
+        owner.api.execute ("set_position", args ({ { "beats", target } }));
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (mode == RulerMode::scrubPlayhead && owner.playheadScrubbing)
+        {
+            auto target = owner.playheadScrubBeat;
+            owner.playheadScrubbing = false;
+            owner.api.execute ("set_position", args ({ { "beats", target } }));
+            owner.viewport.repaint();
+            repaint();
+        }
+        else if (rulerDragging)
+        {
+            auto& s = owner.session();
+            auto loopStart = s.secondsToBeats (s.getLoopRange().getStart().inSeconds());
+            owner.api.execute ("set_position", args ({ { "beats", loopStart } }));
+        }
+        rulerDragging = false;
+        mode = RulerMode::seekOrDrawLoop;
+    }
+
+private:
+    enum class RulerMode { seekOrDrawLoop, scrubPlayhead, loopLeft, loopRight, loopMove };
+
+    ArrangementView& owner;
+    RulerMode mode = RulerMode::seekOrDrawLoop;
+    bool rulerDragging = false;
+    double rulerAnchorBeat = 0.0, loopOrigStart = 0.0, loopOrigEnd = 0.0, loopGrabOffset = 0.0;
+
+    RulerMode hitTestRuler (juce::Point<int> p) const
+    {
+        auto origin = headerWidth - owner.viewport.getViewPositionX();
+        auto px = origin + (int) (owner.playheadBeats() * owner.pixelsPerBeat);
+        if (p.y <= 13 && std::abs (p.x - px) <= 8)
+            return RulerMode::scrubPlayhead;
+
+        auto& s = owner.session();
+        auto loop = s.getLoopRange();
+        if (loop.getLength().inSeconds() > 0.0 && p.y <= 12)
+        {
+            auto x1 = origin + (int) (s.secondsToBeats (loop.getStart().inSeconds()) * owner.pixelsPerBeat);
+            auto x2 = origin + (int) (s.secondsToBeats (loop.getEnd().inSeconds()) * owner.pixelsPerBeat);
+            if (std::abs (p.x - x1) <= 7)           return RulerMode::loopLeft;
+            if (std::abs (p.x - x2) <= 7)           return RulerMode::loopRight;
+            if (p.x > x1 + 7 && p.x < x2 - 7)       return RulerMode::loopMove;
+        }
+        return RulerMode::seekOrDrawLoop;
+    }
+
+    juce::Rectangle<int> autoButtonRect() const  { return { headerWidth - 36, 4, 26, getHeight() - 8 }; }
 };
 
 //==============================================================================
@@ -227,7 +478,8 @@ class ArrangementView::Lanes : public juce::Component,
 public:
     bool isInterestedInDragSource (const SourceDetails& d) override
     {
-        return d.description.toString().startsWith (BrowserPanel::dragPrefix);
+        auto s = d.description.toString();
+        return s.startsWith (BrowserPanel::dragPrefix) || s.startsWith (BrowserPanel::sampleDragPrefix);
     }
 
     void itemDragMove (const SourceDetails& d) override
@@ -243,9 +495,18 @@ public:
         auto t = d.localPosition.y / laneHeight;
         dropTrack = -2;
         repaint();
+        auto desc = d.description.toString();
+        auto trackIdx = t < owner.session().getTracks().size() ? t : -1;
+        if (desc.startsWith (BrowserPanel::sampleDragPrefix))
+        {
+            auto path = desc.fromFirstOccurrenceOf (BrowserPanel::sampleDragPrefix, false, false);
+            auto beats = juce::jmax (0.0, std::round (owner.xToBeats (d.localPosition.x) * 4.0) / 4.0);
+            if (owner.onSampleDropped)
+                owner.onSampleDropped (trackIdx, path, beats);
+            return;
+        }
         if (owner.onPluginDropped)
-            owner.onPluginDropped (t < owner.session().getTracks().size() ? t : -1,
-                                   d.description.toString().fromFirstOccurrenceOf (BrowserPanel::dragPrefix, false, false));
+            owner.onPluginDropped (trackIdx, desc.fromFirstOccurrenceOf (BrowserPanel::dragPrefix, false, false));
     }
 
     explicit Lanes (ArrangementView& o) : owner (o) { setWantsKeyboardFocus (false); }
@@ -281,6 +542,34 @@ public:
 
             for (auto* c : Session::getClipsInOrder (*tracks.getUnchecked (i)))
                 drawClip (g, *c, i);
+
+            if (owner.automationMode)
+                drawAutomationLane (g, *tracks.getUnchecked (i), i);
+
+            // Live drag preview while drawing a new MIDI clip / loop range on an empty lane
+            if (! owner.automationMode && owner.rangeSel.active && owner.rangeSel.track == i && owner.rangeSel.len() >= 0.25)
+            {
+                auto rx1 = owner.beatsToX (owner.rangeSel.lo());
+                auto rx2 = owner.beatsToX (owner.rangeSel.hi());
+                auto rr = juce::Rectangle<int> (rx1, i * laneHeight + 3, juce::jmax (4, rx2 - rx1), laneHeight - 7).toFloat();
+                auto tint = Session::getKind (*tracks.getUnchecked (i)) == TrackKind::midi
+                            ? Palette::trackColour (i) : Appearance::accent();
+                g.setColour (tint.withAlpha (0.28f));
+                g.fillRoundedRectangle (rr, 4.0f);
+                g.setColour (tint.brighter (0.2f).withAlpha (0.9f));
+                g.drawRoundedRectangle (rr, 4.0f, 1.5f);
+
+                if (rr.getWidth() > 54.0f)
+                {
+                    auto len = owner.rangeSel.len();
+                    auto lenStr = juce::String (len, len == std::floor (len) ? 0 : 2) + " beats";
+                    auto isMidi = Session::getKind (*tracks.getUnchecked (i)) == TrackKind::midi;
+                    auto hint = rr.getWidth() > 120.0f ? (lenStr + (isMidi ? " · L = MIDI loop" : " · L = loop")) : lenStr;
+                    g.setColour (Palette::text);
+                    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+                    g.drawText (hint, rr.reduced (6.0f, 2.0f), juce::Justification::centredLeft, true);
+                }
+            }
         }
 
         auto below = juce::Rectangle<int> (0, tracks.size() * laneHeight, getWidth(), getHeight());
@@ -319,6 +608,23 @@ public:
 
         g.setColour (Appearance::panel());
         g.fillRect (viewX, tracks.size() * laneHeight, headerWidth, getHeight());
+
+        // Always-visible + MIDI / + Audio buttons right under the last track header
+        auto addY = tracks.size() * laneHeight + 8;
+        auto drawAddBtn = [&] (juce::Rectangle<int> b, const juce::String& label, juce::Colour tint)
+        {
+            auto bf = b.translated (viewX, 0).toFloat();
+            g.setColour (tint.withAlpha (0.16f));
+            g.fillRoundedRectangle (bf, 4.0f);
+            g.setColour (tint.withAlpha (0.55f));
+            g.drawRoundedRectangle (bf, 4.0f, 1.0f);
+            g.setColour (Palette::text);
+            g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+            g.drawText (label, bf, juce::Justification::centred, false);
+        };
+        drawAddBtn (addMidiBtnRect (addY), "+ MIDI", Appearance::accent());
+        drawAddBtn (addAudioBtnRect (addY), "+ Audio", juce::Colour (0xff38bdf8));
+
         g.setColour (Palette::outline);
         g.drawVerticalLine (viewX + headerWidth - 1, 0.0f, (float) getHeight());
     }
@@ -336,6 +642,18 @@ public:
         {
             if (track == nullptr)
             {
+                auto addY = owner.session().getTracks().size() * laneHeight + 8;
+                auto hdrPos = e.getPosition().translated (-viewX, 0);
+                if (! e.mods.isPopupMenu() && addMidiBtnRect (addY).contains (hdrPos))
+                {
+                    owner.api.execute ("create_track", args ({ { "kind", "midi" } }));
+                    return;
+                }
+                if (! e.mods.isPopupMenu() && addAudioBtnRect (addY).contains (hdrPos))
+                {
+                    owner.api.execute ("create_track", args ({ { "kind", "audio" } }));
+                    return;
+                }
                 owner.setSelection (-1, {});
                 if (e.mods.isPopupMenu())
                     owner.showAddTrackMenu();
@@ -344,6 +662,12 @@ public:
 
             owner.setSelection (trackIndex, {});
             auto local = e.getPosition().translated (-viewX, -trackIndex * laneHeight);
+
+            if (owner.automationMode && ! compact() && autoParamRect().contains (local))
+            {
+                showAutoParamMenu (trackIndex);
+                return;
+            }
 
             if (! compact() && (volRect().contains (local) || panRect().contains (local)))
             {
@@ -374,6 +698,13 @@ public:
             return;
         }
 
+        if (owner.automationMode)
+        {
+            owner.setSelection (trackIndex, {});
+            handleAutomationMouseDown (e, trackIndex, *track);
+            return;
+        }
+
         auto* hit = clipAt (*track, e.x);
 
         if (hit != nullptr && e.mods.isShiftDown() && ! e.mods.isPopupMenu())
@@ -401,29 +732,96 @@ public:
         }
 
         // Like Ableton: a click anywhere in the lanes moves the play position, so Space starts from there.
+        auto clickBeat = juce::jmax (0.0, std::round (owner.xToBeats (e.x) * 4.0) / 4.0);
         if (! e.mods.isPopupMenu())
-            owner.api.execute ("set_position", args ({ { "beats", juce::jmax (0.0, std::round (owner.xToBeats (e.x) * 4.0) / 4.0) } }));
+            owner.api.execute ("set_position", args ({ { "beats", clickBeat } }));
 
         if (hit != nullptr)
         {
+            owner.rangeSel = {};
+            auto r = hit->getEditBeatRange();
+            auto clipX1 = owner.beatsToX (r.getStart().inBeats());
+            auto clipX2 = owner.beatsToX (r.getEnd().inBeats());
+            constexpr int edgePx = 7;
+
             drag.clip = hit->itemID;
-            drag.startBeats = hit->getStartBeat().inBeats();
+            drag.startBeats = r.getStart().inBeats();
+            drag.lengthBeats = r.getLength().inBeats();
+            drag.previewStart = drag.startBeats;
+            drag.previewLength = drag.lengthBeats;
             drag.track = trackIndex;
+            drag.previewTrack = trackIndex;
             drag.grabOffsetBeats = owner.xToBeats (e.x) - drag.startBeats;
+
+            if (! e.mods.isPopupMenu() && (clipX2 - clipX1) >= 16)
+            {
+                if (e.x >= clipX2 - edgePx)      drag.kind = Drag::Kind::resizeRight;
+                else if (e.x <= clipX1 + edgePx) drag.kind = Drag::Kind::resizeLeft;
+                else                             drag.kind = Drag::Kind::move;
+            }
+            else
+            {
+                drag.kind = Drag::Kind::move;
+            }
 
             if (e.mods.isPopupMenu())
                 showClipMenu();
         }
         else if (e.mods.isPopupMenu())
         {
-            owner.showAddTrackMenu();
+            showLaneMenu (trackIndex, clickBeat);
+        }
+        else
+        {
+            // Normal left-click & drag on empty lane space highlights a range for a loop or MIDI clip.
+            auto snap = e.mods.isAltDown() ? 0.25 : 1.0;
+            auto anchor = juce::jmax (0.0, std::round (owner.xToBeats (e.x) / snap) * snap);
+            owner.rangeSel = { trackIndex, anchor, anchor, false, true };
         }
 
         repaint();
     }
 
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        auto viewX = owner.viewport.getViewPositionX();
+        if (! owner.automationMode && e.x - viewX >= headerWidth)
+        {
+            auto trackIndex = e.y / laneHeight;
+            if (auto* track = owner.session().getTrack (trackIndex))
+                if (auto* c = clipAt (*track, e.x))
+                {
+                    auto r = c->getEditBeatRange();
+                    auto x1 = owner.beatsToX (r.getStart().inBeats());
+                    auto x2 = owner.beatsToX (r.getEnd().inBeats());
+                    if ((x2 - x1) >= 16 && (e.x <= x1 + 7 || e.x >= x2 - 7))
+                    {
+                        setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                        return;
+                    }
+                }
+        }
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+    }
+
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (autoDrag.track >= 0)
+        {
+            auto snap = e.mods.isAltDown() ? 0.25 : 0.5;
+            auto beat = juce::jmax (0.0, std::round (owner.xToBeats (e.x) / snap) * snap);
+            auto laneY = autoDrag.track * laneHeight;
+            auto norm = juce::jlimit (0.0, 1.0, 1.0 - (double) (e.y - (laneY + 8)) / (double) juce::jmax (1, laneHeight - 16));
+            if (juce::isPositiveAndBelow (autoDrag.pointIndex, (int) autoDrag.points.size()))
+            {
+                autoDrag.points[(size_t) autoDrag.pointIndex].beat = beat;
+                autoDrag.points[(size_t) autoDrag.pointIndex].value = norm;
+                autoDrag.moved = true;
+                repaint();
+            }
+            return;
+        }
+
         if (hdrDrag.track >= 0)
         {
             auto steps = (double) -e.getDistanceFromDragStartY();
@@ -432,12 +830,45 @@ public:
             return;
         }
 
+        if (owner.rangeSel.dragging && ! e.mods.isPopupMenu())
+        {
+            auto snap = e.mods.isAltDown() ? 0.25 : 1.0;
+            auto cur = juce::jmax (0.0, std::round (owner.xToBeats (e.x) / snap) * snap);
+            owner.rangeSel.endBeats = cur;
+            owner.rangeSel.active = (owner.rangeSel.len() >= 0.25);
+            repaint();
+            return;
+        }
+
         if (! drag.clip.isValid() || e.mods.isPopupMenu())
             return;
 
         auto snap = e.mods.isAltDown() ? 0.25 : 1.0;
+        if (drag.kind == Drag::Kind::resizeRight)
+        {
+            auto endBeat = std::round (owner.xToBeats (e.x) / snap) * snap;
+            drag.previewStart = drag.startBeats;
+            drag.previewLength = juce::jmax (0.25, endBeat - drag.startBeats);
+            drag.previewTrack = drag.track;
+            drag.moved = drag.moved || e.getDistanceFromDragStart() > 2;
+            repaint();
+            return;
+        }
+        if (drag.kind == Drag::Kind::resizeLeft)
+        {
+            auto origEnd = drag.startBeats + drag.lengthBeats;
+            auto newStart = juce::jlimit (0.0, juce::jmax (0.0, origEnd - 0.25), std::round (owner.xToBeats (e.x) / snap) * snap);
+            drag.previewStart = newStart;
+            drag.previewLength = juce::jmax (0.25, origEnd - newStart);
+            drag.previewTrack = drag.track;
+            drag.moved = drag.moved || e.getDistanceFromDragStart() > 2;
+            repaint();
+            return;
+        }
+
         auto beats = std::round ((owner.xToBeats (e.x) - drag.grabOffsetBeats) / snap) * snap;
         drag.previewStart = juce::jmax (0.0, beats);
+        drag.previewLength = drag.lengthBeats;
         drag.previewTrack = juce::jlimit (0, juce::jmax (0, owner.session().getTracks().size() - 1), e.y / laneHeight);
         drag.moved = drag.moved || e.getDistanceFromDragStart() > 3;
         repaint();
@@ -445,6 +876,32 @@ public:
 
     void mouseUp (const juce::MouseEvent&) override
     {
+        if (autoDrag.track >= 0)
+        {
+            if (autoDrag.moved)
+                commitAutomationPoints (autoDrag.track, autoDrag.points);
+            autoDrag = {};
+            repaint();
+            return;
+        }
+
+        if (owner.rangeSel.dragging)
+        {
+            owner.rangeSel.dragging = false;
+            if (owner.rangeSel.active && owner.rangeSel.len() >= 0.25)
+            {
+                auto lo = owner.rangeSel.lo(), hi = owner.rangeSel.hi();
+                owner.rangeSel.startBeats = lo;
+                owner.rangeSel.endBeats = hi;
+            }
+            else
+            {
+                owner.rangeSel = {};
+            }
+            repaint();
+            return;
+        }
+
         if (hdrDrag.track >= 0) { hdrDrag = {}; return; }
 
         if (drag.clip.isValid() && drag.moved)
@@ -452,10 +909,23 @@ public:
             auto [t, c] = owner.locateClip (drag.clip);
             if (t >= 0)
             {
-                auto a = args ({ { "track", t }, { "clip", c }, { "start_beats", drag.previewStart } });
-                if (drag.previewTrack != t)
-                    a.getDynamicObject()->setProperty ("to_track", drag.previewTrack);
-                owner.api.execute ("move_clip", a);
+                if (drag.kind == Drag::Kind::resizeRight)
+                {
+                    owner.api.execute ("resize_clip", args ({ { "track", t }, { "clip", c }, { "length_beats", drag.previewLength } }));
+                }
+                else if (drag.kind == Drag::Kind::resizeLeft)
+                {
+                    owner.api.execute ("resize_clip", args ({ { "track", t }, { "clip", c },
+                                                              { "start_beats", drag.previewStart },
+                                                              { "length_beats", drag.previewLength } }));
+                }
+                else
+                {
+                    auto a = args ({ { "track", t }, { "clip", c }, { "start_beats", drag.previewStart } });
+                    if (drag.previewTrack != t)
+                        a.getDynamicObject()->setProperty ("to_track", drag.previewTrack);
+                    owner.api.execute ("move_clip", a);
+                }
             }
         }
         drag = {};
@@ -539,17 +1009,301 @@ private:
 
     struct Drag
     {
+        enum class Kind { none, move, resizeLeft, resizeRight };
+        Kind kind = Kind::none;
         te::EditItemID clip;
         int track = -1, previewTrack = -1;
-        double startBeats = 0, previewStart = 0, grabOffsetBeats = 0;
+        double startBeats = 0, previewStart = 0, lengthBeats = 0, previewLength = 0, grabOffsetBeats = 0;
         bool moved = false;
     } drag;
 
     static bool compact()  { return laneHeight < 52; }
     static juce::Rectangle<int> nameRect()  { return compact() ? juce::Rectangle<int> { 12, (laneHeight - 18) / 2, headerWidth - 84, 18 } : juce::Rectangle<int> { 14, 8, headerWidth - 24, 20 }; }
     static juce::Rectangle<int> muteRect()  { return compact() ? juce::Rectangle<int> { headerWidth - 66, (laneHeight - 18) / 2, 26, 18 } : juce::Rectangle<int> { 14, laneHeight - 30, 24, 20 }; }
+    static juce::Rectangle<int> autoParamRect() { return { 14, 25, headerWidth - 24, 17 }; }
+    static juce::Rectangle<int> addMidiBtnRect (int y)  { return { 12, y, 78, 24 }; }
+    static juce::Rectangle<int> addAudioBtnRect (int y) { return { 98, y, 78, 24 }; }
     static juce::Rectangle<int> volRect()   { return { 72, laneHeight - 30, 58, 20 }; }
     static juce::Rectangle<int> panRect()   { return { 134, laneHeight - 30, 50, 20 }; }
+
+    struct AutoPoint { double beat = 0.0, value = 0.5, curve = 0.0; };
+    struct AutoDrag { int track = -1, pointIndex = -1; bool moved = false; std::vector<AutoPoint> points; } autoDrag;
+    std::unordered_map<juce::String, std::vector<float>> waveformCache;
+
+    const std::vector<float>& waveformPeaks (const juce::File& file)
+    {
+        auto key = file.getFullPathName();
+        auto it = waveformCache.find (key);
+        if (it != waveformCache.end())
+            return it->second;
+
+        auto& peaks = waveformCache[key];
+        constexpr int buckets = 256;
+        peaks.assign (buckets, 0.0f);
+
+        juce::AudioFormat* fmt = nullptr;
+        std::unique_ptr<juce::AudioFormatReader> reader (te::AudioFileUtils::createReaderFindingFormat (owner.session().getEngine(), file, fmt));
+        if (reader != nullptr && reader->lengthInSamples > 0 && reader->numChannels > 0)
+        {
+            const juce::int64 total = reader->lengthInSamples;
+            const juce::int64 perBucket = juce::jmax ((juce::int64) 1, total / buckets);
+            const int chunkSize = (int) juce::jmin ((juce::int64) 4096, perBucket);
+            juce::AudioBuffer<float> buf ((int) juce::jmin ((unsigned) 2, reader->numChannels), chunkSize);
+
+            for (int b = 0; b < buckets; ++b)
+            {
+                juce::int64 pos = (juce::int64) b * perBucket;
+                if (pos >= total) break;
+                int n = (int) juce::jmin ((juce::int64) chunkSize, total - pos);
+                reader->read (&buf, 0, n, pos, true, true);
+                float mag = 0.0f;
+                for (int ch = 0; ch < buf.getNumChannels(); ++ch)
+                    mag = juce::jmax (mag, buf.getMagnitude (ch, 0, n));
+                peaks[(size_t) b] = juce::jlimit (0.0f, 1.0f, mag);
+            }
+        }
+        return peaks;
+    }
+
+    te::AutomatableParameter* resolveAutoParam (te::AudioTrack& t, int trackIndex)
+    {
+        auto target = owner.getTrackAutoTarget (trackIndex);
+        if (target.device >= 0)
+        {
+            auto devs = Session::getDevices (t);
+            if (juce::isPositiveAndBelow (target.device, devs.size()))
+                for (auto* ap : devs.getUnchecked (target.device)->getAutomatableParameters())
+                    if (ap->paramID == target.param || ap->getParameterName().equalsIgnoreCase (target.param))
+                        return ap;
+        }
+        if (auto* vp = t.getVolumePlugin())
+            return target.param == "pan" ? vp->panParam.get() : vp->volParam.get();
+        return nullptr;
+    }
+
+    std::vector<AutoPoint> readAutoPoints (te::AudioTrack& t, int trackIndex)
+    {
+        std::vector<AutoPoint> pts;
+        auto* ap = resolveAutoParam (t, trackIndex);
+        if (ap == nullptr)
+            return pts;
+        auto& s = owner.session();
+        auto& curve = ap->getCurve();
+        pts.reserve ((size_t) curve.getNumPoints());
+        for (int i = 0; i < curve.getNumPoints(); ++i)
+        {
+            auto beat = s.secondsToBeats (curve.getPointTime (i).inSeconds());
+            auto norm = (double) juce::jlimit (0.0f, 1.0f, ap->valueRange.convertTo0to1 (curve.getPointValue (i)));
+            pts.push_back ({ beat, norm, (double) curve.getPointCurve (i) });
+        }
+        return pts;
+    }
+
+    void commitAutomationPoints (int trackIndex, const std::vector<AutoPoint>& pts)
+    {
+        auto target = owner.getTrackAutoTarget (trackIndex);
+        juce::Array<juce::var> arr;
+        for (auto& pt : pts)
+            arr.add (args ({ { "beat", pt.beat }, { "value", pt.value }, { "curve", pt.curve } }));
+
+        auto a = args ({ { "track", trackIndex }, { "parameter", target.param }, { "points", arr }, { "replace", true } });
+        if (target.device >= 0)
+            a.getDynamicObject()->setProperty ("device", target.device);
+        owner.api.execute ("set_automation_points", a);
+    }
+
+    void clearTrackAutomation (int trackIndex)
+    {
+        auto target = owner.getTrackAutoTarget (trackIndex);
+        auto a = args ({ { "track", trackIndex }, { "parameter", target.param } });
+        if (target.device >= 0)
+            a.getDynamicObject()->setProperty ("device", target.device);
+        owner.api.execute ("clear_automation", a);
+        repaint();
+    }
+
+    void showAutoParamMenu (int trackIndex)
+    {
+        auto* t = owner.session().getTrack (trackIndex);
+        if (t == nullptr)
+            return;
+        auto cur = owner.getTrackAutoTarget (trackIndex);
+        juce::PopupMenu m;
+        m.addSectionHeader ("Automate parameter");
+        m.addItem ("Track Volume", true, cur.device < 0 && cur.param == "volume", [this, trackIndex]
+        {
+            owner.trackAutoTargets[trackIndex] = { -1, "volume", "Volume" };
+            repaint();
+        });
+        m.addItem ("Track Pan", true, cur.device < 0 && cur.param == "pan", [this, trackIndex]
+        {
+            owner.trackAutoTargets[trackIndex] = { -1, "pan", "Pan" };
+            repaint();
+        });
+
+        auto devs = Session::getDevices (*t);
+        if (! devs.isEmpty())
+            m.addSeparator();
+        for (int di = 0; di < devs.size(); ++di)
+        {
+            auto* d = devs.getUnchecked (di);
+            juce::PopupMenu sub;
+            int shown = 0;
+            for (auto* ap : d->getAutomatableParameters())
+            {
+                if (++shown > 40) break;
+                auto pid = ap->paramID;
+                auto pname = ap->getParameterName();
+                auto label = d->getName() + ": " + pname;
+                sub.addItem (pname, true, cur.device == di && cur.param == pid, [this, trackIndex, di, pid, label]
+                {
+                    owner.trackAutoTargets[trackIndex] = { di, pid, label };
+                    repaint();
+                });
+            }
+            if (shown > 0)
+                m.addSubMenu (d->getName(), sub);
+        }
+
+        m.addSeparator();
+        m.addItem ("Clear automation for " + cur.label, [this, trackIndex] { clearTrackAutomation (trackIndex); });
+        m.showMenuAsync ({});
+    }
+
+    void handleAutomationMouseDown (const juce::MouseEvent& e, int trackIndex, te::AudioTrack& track)
+    {
+        auto pts = readAutoPoints (track, trackIndex);
+        auto laneY = trackIndex * laneHeight;
+        auto normToY = [laneY] (double norm) { return (float) (laneY + 8) + (float) (1.0 - norm) * (float) juce::jmax (1, laneHeight - 16); };
+
+        int hitIdx = -1;
+        float bestDist = 11.0f;
+        for (int i = 0; i < (int) pts.size(); ++i)
+        {
+            auto px = (float) owner.beatsToX (pts[(size_t) i].beat);
+            auto py = normToY (pts[(size_t) i].value);
+            auto dist = std::hypot ((float) e.x - px, (float) e.y - py);
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                hitIdx = i;
+            }
+        }
+
+        if (e.mods.isPopupMenu())
+        {
+            if (hitIdx >= 0)
+            {
+                pts.erase (pts.begin() + hitIdx);
+                commitAutomationPoints (trackIndex, pts);
+                repaint();
+            }
+            else
+            {
+                showAutoParamMenu (trackIndex);
+            }
+            return;
+        }
+
+        if (hitIdx >= 0)
+        {
+            autoDrag = { trackIndex, hitIdx, false, std::move (pts) };
+            repaint();
+            return;
+        }
+
+        // Click on empty lane adds a new breakpoint and lets the user drag it immediately.
+        auto snap = e.mods.isAltDown() ? 0.25 : 0.5;
+        auto beat = juce::jmax (0.0, std::round (owner.xToBeats (e.x) / snap) * snap);
+        auto norm = juce::jlimit (0.0, 1.0, 1.0 - (double) (e.y - (laneY + 8)) / (double) juce::jmax (1, laneHeight - 16));
+        pts.push_back ({ beat, norm, 0.0 });
+        commitAutomationPoints (trackIndex, pts);
+        auto refreshed = readAutoPoints (track, trackIndex);
+        int newIdx = -1;
+        double bestBeatDiff = 1e9;
+        for (int i = 0; i < (int) refreshed.size(); ++i)
+        {
+            double diff = std::abs (refreshed[(size_t) i].beat - beat);
+            if (diff < bestBeatDiff) { bestBeatDiff = diff; newIdx = i; }
+        }
+        if (newIdx >= 0)
+            autoDrag = { trackIndex, newIdx, false, std::move (refreshed) };
+        repaint();
+    }
+
+    void drawAutomationLane (juce::Graphics& g, te::AudioTrack& t, int trackIndex)
+    {
+        auto laneY = trackIndex * laneHeight;
+        auto laneRect = juce::Rectangle<int> (headerWidth, laneY, getWidth() - headerWidth, laneHeight);
+
+        // Soft dimmed scrim so the automation curve reads clearly over clips
+        g.setColour (Palette::background.withAlpha (0.38f));
+        g.fillRect (laneRect);
+
+        auto topY = (float) (laneY + 8);
+        auto usableH = (float) juce::jmax (1, laneHeight - 16);
+        auto normToY = [topY, usableH] (double norm) { return topY + (float) (1.0 - juce::jlimit (0.0, 1.0, norm)) * usableH; };
+
+        // Subtle 50% guide line
+        g.setColour (Palette::text.withAlpha (0.12f));
+        g.drawHorizontalLine (juce::roundToInt (normToY (0.5)), (float) headerWidth, (float) getWidth());
+
+        auto pts = (autoDrag.track == trackIndex) ? autoDrag.points : readAutoPoints (t, trackIndex);
+        std::sort (pts.begin(), pts.end(), [] (const AutoPoint& a, const AutoPoint& b) { return a.beat < b.beat; });
+
+        auto curveColour = Appearance::accent().brighter (0.25f);
+
+        if (pts.empty())
+        {
+            auto* ap = resolveAutoParam (t, trackIndex);
+            double cur = ap != nullptr ? (double) ap->getCurrentNormalisedValue() : 0.5;
+            auto y = normToY (cur);
+            float dashes[2] = { 5.0f, 5.0f };
+            g.setColour (curveColour.withAlpha (0.45f));
+            g.drawDashedLine ({ (float) headerWidth, y, (float) getWidth(), y }, dashes, 2, 1.2f);
+            return;
+        }
+
+        juce::Path linePath, fillPath;
+        float firstX = (float) owner.beatsToX (pts.front().beat);
+        float firstY = normToY (pts.front().value);
+        linePath.startNewSubPath ((float) headerWidth, firstY);
+        linePath.lineTo (firstX, firstY);
+        fillPath.startNewSubPath ((float) headerWidth, (float) (laneY + laneHeight - 1));
+        fillPath.lineTo ((float) headerWidth, firstY);
+        fillPath.lineTo (firstX, firstY);
+
+        for (size_t i = 1; i < pts.size(); ++i)
+        {
+            auto x = (float) owner.beatsToX (pts[i].beat);
+            auto y = normToY (pts[i].value);
+            linePath.lineTo (x, y);
+            fillPath.lineTo (x, y);
+        }
+
+        float lastY = normToY (pts.back().value);
+        linePath.lineTo ((float) getWidth(), lastY);
+        fillPath.lineTo ((float) getWidth(), lastY);
+        fillPath.lineTo ((float) getWidth(), (float) (laneY + laneHeight - 1));
+        fillPath.closeSubPath();
+
+        g.setColour (curveColour.withAlpha (0.14f));
+        g.fillPath (fillPath);
+        g.setColour (curveColour);
+        g.strokePath (linePath, juce::PathStrokeType (2.0f));
+
+        for (int i = 0; i < (int) pts.size(); ++i)
+        {
+            auto x = (float) owner.beatsToX (pts[(size_t) i].beat);
+            auto y = normToY (pts[(size_t) i].value);
+            bool active = (autoDrag.track == trackIndex && autoDrag.pointIndex == i);
+            float rad = active ? 5.5f : 4.0f;
+            g.setColour (active ? Palette::text : curveColour);
+            g.fillEllipse (x - rad, y - rad, rad * 2.0f, rad * 2.0f);
+            g.setColour (Palette::background);
+            g.drawEllipse (x - rad, y - rad, rad * 2.0f, rad * 2.0f, 1.2f);
+        }
+    }
 
     // Dragging a header's volume or pan (like the BPM box: drag up/down, Shift = fine).
     struct HeaderDrag { int track = -1; bool pan = false; double start = 0.0; } hdrDrag;
@@ -592,17 +1346,19 @@ private:
     {
         auto range = c.getEditBeatRange();
         auto start = range.getStart().inBeats();
+        auto length = range.getLength().inBeats();
         auto laneY = trackIndex * laneHeight;
         auto beingDragged = drag.moved && drag.clip == c.itemID;
 
         if (beingDragged)
         {
             start = drag.previewStart;
+            length = drag.previewLength > 0.0 ? drag.previewLength : length;
             laneY = drag.previewTrack * laneHeight;
         }
 
         auto x = owner.beatsToX (start);
-        auto w = juce::jmax (4, juce::roundToInt (range.getLength().inBeats() * owner.pixelsPerBeat));
+        auto w = juce::jmax (4, juce::roundToInt (length * owner.pixelsPerBeat));
         auto r = juce::Rectangle<int> (x, laneY + 3, w, laneHeight - 7);
         auto colour = Palette::trackColour (trackIndex);
         auto selected = owner.isClipSelected (c.itemID);
@@ -653,6 +1409,66 @@ private:
                 }
             }
         }
+        else if (auto* wc = dynamic_cast<te::WaveAudioClip*> (&c))
+        {
+            // Warp & pitch badges in the header bar
+            bool warped = wc->getAutoTempo() || wc->getTimeStretchMode() != te::TimeStretcher::disabled;
+            float pitch = wc->getPitchChange();
+            if ((warped || std::abs (pitch) > 0.05f) && w > 54)
+            {
+                juce::String badge = warped ? "WARP" : "";
+                if (std::abs (pitch) > 0.05f)
+                    badge += (badge.isNotEmpty() ? " " : "") + juce::String (pitch > 0 ? "+" : "") + juce::String (pitch, 0) + "st";
+                auto bw = juce::jmin (w - 8, 66);
+                auto br = juce::Rectangle<float> ((float) (x + w - bw - 3), (float) (laneY + 5), (float) bw, 12.0f);
+                g.setColour (Palette::background.withAlpha (0.55f));
+                g.fillRoundedRectangle (br, 3.0f);
+                g.setColour (Palette::text);
+                g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+                g.drawText (badge, br, juce::Justification::centred, false);
+            }
+
+            // Cached waveform preview
+            auto area = r.reduced (2, 4).toFloat();
+            if (area.getWidth() > 4.0f && area.getHeight() > 6.0f)
+            {
+                const auto& peaks = waveformPeaks (wc->getSourceFileReference().getFile());
+                const int cols = juce::jmax (1, (int) area.getWidth());
+                const float midY = area.getCentreY();
+                const float halfH = area.getHeight() * 0.46f;
+                const float gainLin = juce::jlimit (0.1f, 2.5f, juce::Decibels::decibelsToGain (wc->getGainDB()));
+
+                g.setColour (colour.brighter (0.5f).withAlpha (0.85f));
+                for (int px = 0; px < cols; px += 2)
+                {
+                    int b = juce::jlimit (0, (int) peaks.size() - 1, (int) ((double) px / (double) cols * (double) peaks.size()));
+                    float h = juce::jmax (1.5f, juce::jmin (1.0f, peaks[(size_t) b] * gainLin) * halfH);
+                    g.fillRect (area.getX() + (float) px, midY - h, 1.5f, h * 2.0f);
+                }
+
+                // Fade-in / fade-out visual shading
+                auto& s = owner.session();
+                auto startSec = wc->getPosition().getStart().inSeconds();
+                auto fiBeats = s.secondsToBeats (startSec + wc->getFadeIn().inSeconds()) - s.secondsToBeats (startSec);
+                auto foBeats = s.secondsToBeats (startSec + wc->getFadeOut().inSeconds()) - s.secondsToBeats (startSec);
+                if (fiBeats > 0.01)
+                {
+                    float fw = juce::jmin (area.getWidth() * 0.5f, (float) (fiBeats * owner.pixelsPerBeat));
+                    juce::Path fp;
+                    fp.addTriangle (area.getX(), area.getY(), area.getX() + fw, area.getY(), area.getX(), area.getBottom());
+                    g.setColour (Palette::background.withAlpha (0.35f));
+                    g.fillPath (fp);
+                }
+                if (foBeats > 0.01)
+                {
+                    float fw = juce::jmin (area.getWidth() * 0.5f, (float) (foBeats * owner.pixelsPerBeat));
+                    juce::Path fp;
+                    fp.addTriangle (area.getRight() - fw, area.getY(), area.getRight(), area.getY(), area.getRight(), area.getBottom());
+                    g.setColour (Palette::background.withAlpha (0.35f));
+                    g.fillPath (fp);
+                }
+            }
+        }
 
         if (selected)
         {
@@ -690,7 +1506,24 @@ private:
                                                  : juce::String (Session::getKind (t) == TrackKind::midi ? "MIDI, no instrument" : "Audio"))
 ;
         if (! compact())
-            g.drawText (info, local ({ 14, 28, headerWidth - 24, 14 }), juce::Justification::centredLeft, true);
+        {
+            if (owner.automationMode)
+            {
+                auto target = owner.getTrackAutoTarget (index);
+                auto ar = local (autoParamRect()).toFloat();
+                g.setColour (Appearance::accent().withAlpha (0.22f));
+                g.fillRoundedRectangle (ar, 3.0f);
+                g.setColour (Appearance::accent().withAlpha (0.7f));
+                g.drawRoundedRectangle (ar, 3.0f, 1.0f);
+                g.setColour (Palette::text);
+                g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+                g.drawText (target.label + " v", ar.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
+            }
+            else
+            {
+                g.drawText (info, local ({ 14, 28, headerWidth - 24, 14 }), juce::Justification::centredLeft, true);
+            }
+        }
 
         auto drawToggle = [&] (juce::Rectangle<int> lr, const juce::String& label, bool on, juce::Colour onColour)
         {
@@ -740,14 +1573,109 @@ private:
             owner.selectTrack (-1);
         });
         m.addSeparator();
-        m.addItem ("Add MIDI track", [this] { owner.api.execute ("create_track", args ({ { "kind", "midi" } })); });
-        m.addItem ("Add audio track", [this] { owner.api.execute ("create_track", args ({ { "kind", "audio" } })); });
+        m.addItem ("Insert MIDI track", [this] { owner.api.execute ("create_track", args ({ { "kind", "midi" } })); });
+        m.addItem ("Insert Audio track", [this] { owner.api.execute ("create_track", args ({ { "kind", "audio" } })); });
+        m.showMenuAsync ({});
+    }
+
+    void showLaneMenu (int trackIndex, double clickBeat)
+    {
+        auto* track = owner.session().getTrack (trackIndex);
+        if (track == nullptr)
+        {
+            owner.showAddTrackMenu();
+            return;
+        }
+
+        juce::PopupMenu m;
+        auto isMidi = Session::getKind (*track) == TrackKind::midi;
+        auto perBar = (double) owner.session().getBeatsPerBar();
+        auto barStart = std::floor (clickBeat / perBar) * perBar;
+
+        if (owner.rangeSel.active && owner.rangeSel.track == trackIndex && owner.rangeSel.len() >= 0.25)
+        {
+            auto start = owner.rangeSel.lo(), len = owner.rangeSel.len();
+            auto lenLabel = juce::String (len, len == std::floor (len) ? 0 : 2) + " beats";
+            if (isMidi)
+            {
+                m.addItem ("Create MIDI loop here (" + lenLabel + ")", [this, trackIndex, start, len]
+                {
+                    owner.createMidiClipInRange (trackIndex, start, len, true);
+                });
+                m.addItem ("Create MIDI clip here (" + lenLabel + ")", [this, trackIndex, start, len]
+                {
+                    owner.createMidiClipInRange (trackIndex, start, len, false);
+                });
+            }
+            m.addItem ("Set loop region here (" + lenLabel + ")", [this, start, len]
+            {
+                owner.api.execute ("set_loop", args ({ { "start_beats", start }, { "length_beats", len }, { "enabled", true } }));
+            });
+            m.addSeparator();
+        }
+        else if (isMidi)
+        {
+            m.addItem ("Create 4-bar MIDI loop here", [this, trackIndex, barStart, perBar]
+            {
+                owner.createMidiClipInRange (trackIndex, barStart, perBar * 4.0, true);
+            });
+            m.addItem ("Create 1-bar MIDI clip here", [this, trackIndex, barStart, perBar]
+            {
+                owner.createMidiClipInRange (trackIndex, barStart, perBar, false);
+            });
+            m.addSeparator();
+        }
+
+        m.addItem ("Insert MIDI track", [this] { owner.api.execute ("create_track", args ({ { "kind", "midi" } })); });
+        m.addItem ("Insert Audio track", [this] { owner.api.execute ("create_track", args ({ { "kind", "audio" } })); });
         m.showMenuAsync ({});
     }
 
     void showClipMenu()
     {
         juce::PopupMenu m;
+        if (auto loc = owner.session().findClip (owner.selectedClip); loc.ptr != nullptr)
+        {
+            if (auto* wc = dynamic_cast<te::WaveAudioClip*> (loc.ptr))
+            {
+                int t = loc.track, c = loc.clip;
+                bool warped = wc->getAutoTempo() || wc->getTimeStretchMode() != te::TimeStretcher::disabled;
+                float pitch = wc->getPitchChange();
+                float gain = wc->getGainDB();
+
+                m.addItem ("Warp (tempo sync)", true, warped, [this, t, c, warped]
+                {
+                    owner.api.execute ("set_audio_clip", args ({ { "track", t }, { "clip", c }, { "warp", ! warped } }));
+                });
+                m.addItem ("Pitch +1 semitone", [this, t, c, pitch]
+                {
+                    owner.api.execute ("set_audio_clip", args ({ { "track", t }, { "clip", c }, { "pitch_semitones", (double) pitch + 1.0 } }));
+                });
+                m.addItem ("Pitch -1 semitone", [this, t, c, pitch]
+                {
+                    owner.api.execute ("set_audio_clip", args ({ { "track", t }, { "clip", c }, { "pitch_semitones", (double) pitch - 1.0 } }));
+                });
+                if (std::abs (pitch) > 0.05f)
+                    m.addItem ("Reset pitch (0 st)", [this, t, c]
+                    {
+                        owner.api.execute ("set_audio_clip", args ({ { "track", t }, { "clip", c }, { "pitch_semitones", 0.0 } }));
+                    });
+                m.addSeparator();
+                m.addItem ("Gain +3 dB", [this, t, c, gain]
+                {
+                    owner.api.execute ("set_audio_clip", args ({ { "track", t }, { "clip", c }, { "gain_db", (double) gain + 3.0 } }));
+                });
+                m.addItem ("Gain -3 dB", [this, t, c, gain]
+                {
+                    owner.api.execute ("set_audio_clip", args ({ { "track", t }, { "clip", c }, { "gain_db", (double) gain - 3.0 } }));
+                });
+                m.addItem ("Fade in / out (0.5 beat)", [this, t, c]
+                {
+                    owner.api.execute ("set_audio_clip", args ({ { "track", t }, { "clip", c }, { "fade_in_beats", 0.5 }, { "fade_out_beats", 0.5 } }));
+                });
+                m.addSeparator();
+            }
+        }
         m.addItem ("Delete clip", [this] { owner.deleteSelectedClip(); });
         m.showMenuAsync ({});
     }
@@ -826,7 +1754,9 @@ void ArrangementView::songReplaced()
 
 double ArrangementView::playheadBeats()
 {
-    return session().secondsToBeats (session().getTransport().getPosition().inSeconds());
+    if (playheadScrubbing)
+        return playheadScrubBeat;
+    return session().secondsToBeats (session().getTransportPosition().inSeconds());
 }
 
 void ArrangementView::timerCallback()
@@ -844,7 +1774,7 @@ void ArrangementView::timerCallback()
         updateContentSize();
         lanes->repaint();
     }
-    else if (session().getTransport().isPlaying())
+    else if (session().isPlaying())
     {
         lanes->repaint();
 
@@ -924,9 +1854,27 @@ void ArrangementView::setLaneHeight (int h, int anchorY)
 void ArrangementView::showAddTrackMenu()
 {
     juce::PopupMenu m;
-    m.addItem ("Add MIDI track", [this] { api.execute ("create_track", args ({ { "kind", "midi" } })); });
-    m.addItem ("Add audio track", [this] { api.execute ("create_track", args ({ { "kind", "audio" } })); });
+    m.addItem ("Insert MIDI track", [this] { api.execute ("create_track", args ({ { "kind", "midi" } })); });
+    m.addItem ("Insert Audio track", [this] { api.execute ("create_track", args ({ { "kind", "audio" } })); });
     m.showMenuAsync ({});
+}
+
+void ArrangementView::createMidiClipInRange (int trackIndex, double startBeats, double lengthBeats, bool alsoLoop)
+{
+    auto* track = session().getTrack (trackIndex);
+    if (track == nullptr || Session::getKind (*track) != TrackKind::midi)
+        return;
+    auto r = api.execute ("create_midi_clip", args ({ { "track", trackIndex }, { "start_beats", startBeats }, { "length_beats", lengthBeats } }));
+    if (r.ok)
+    {
+        if (alsoLoop)
+            api.execute ("set_loop", args ({ { "start_beats", startBeats }, { "length_beats", lengthBeats }, { "enabled", true } }));
+        rangeSel = {};
+        auto clips = Session::getClipsInOrder (*track);
+        auto idx = (int) r.data["index"];
+        if (juce::isPositiveAndBelow (idx, (int) clips.size()))
+            setSelection (trackIndex, clips[(size_t) idx]->itemID);
+    }
 }
 
 std::pair<int, int> ArrangementView::locateClip (te::EditItemID id)
@@ -1027,9 +1975,15 @@ void ArrangementView::splitSelectionAtPlayhead()
     }
 }
 
-// Cmd+L: loop the selected clips.
+// Cmd+L: loop the highlighted range (if any) or the selected clips.
 void ArrangementView::loopSelection()
 {
+    if (rangeSel.active && rangeSel.len() >= 0.25)
+    {
+        api.execute ("set_loop", args ({ { "start_beats", rangeSel.lo() }, { "length_beats", rangeSel.len() }, { "enabled", true } }));
+        return;
+    }
+
     double first = 1.0e9, last = 0.0;
     for (auto id : selectedClips)
         if (auto loc = session().findClip (id); loc.ptr != nullptr)
@@ -1101,9 +2055,35 @@ bool ArrangementView::keyPressed (const juce::KeyPress& key)
     auto ch = keyLetter (key);
 
     if (cmd && ch == 'a')   { selectAllClips(); return true; }
+    if (! cmd && ch == 'a') { setAutomationMode (! automationMode); return true; }
     if (cmd && ch == 'd')   { duplicateSelection(); return true; }
     if (cmd && ch == 'e')   { splitSelectionAtPlayhead(); return true; }
     if (cmd && ch == 'l')   { loopSelection(); return true; }
+    if (! cmd && ch == 'l')
+    {
+        if (rangeSel.active && rangeSel.len() >= 0.25)
+        {
+            if (auto* tr = session().getTrack (rangeSel.track); tr != nullptr && Session::getKind (*tr) == TrackKind::midi)
+                createMidiClipInRange (rangeSel.track, rangeSel.lo(), rangeSel.len(), true);
+            else
+                loopSelection();
+            return true;
+        }
+        loopSelection();
+        return true;
+    }
+    if (cmd && key.getModifiers().isShiftDown() && ch == 'm')
+    {
+        if (rangeSel.active && rangeSel.len() >= 0.25)
+            createMidiClipInRange (rangeSel.track, rangeSel.lo(), rangeSel.len(), false);
+        else if (selectedTrack >= 0)
+        {
+            auto perBar = (double) session().getBeatsPerBar();
+            auto start = std::floor (playheadBeats() / perBar) * perBar;
+            createMidiClipInRange (selectedTrack, start, perBar * 4.0, false);
+        }
+        return true;
+    }
     if (! cmd && ch == 'z') { zoomToFit (! key.getModifiers().isShiftDown() && ! selectedClips.isEmpty()); return true; }
 
     if (key.getModifiers().isCommandDown() && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+'))
@@ -1119,6 +2099,19 @@ bool ArrangementView::keyPressed (const juce::KeyPress& key)
     }
 
     return false;
+}
+
+void ArrangementView::setAutomationMode (bool on)
+{
+    automationMode = on;
+    ruler->repaint();
+    lanes->repaint();
+}
+
+ArrangementView::AutoTarget ArrangementView::getTrackAutoTarget (int trackIndex) const
+{
+    auto it = trackAutoTargets.find (trackIndex);
+    return it != trackAutoTargets.end() ? it->second : AutoTarget {};
 }
 
 void ArrangementView::paint (juce::Graphics&)

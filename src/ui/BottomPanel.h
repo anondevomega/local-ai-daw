@@ -25,7 +25,7 @@ public:
 
 private:
     Tab tab = Tab::devices;
-    juce::TextButton devicesTab { "Devices" }, notesTab { "Notes" }, maximiseButton { "Full screen" };
+    juce::TextButton devicesTab { "Devices" }, notesTab { "Notes" };
 };
 
 } // namespace nova

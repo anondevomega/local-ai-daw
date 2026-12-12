@@ -88,6 +88,8 @@ CommandApi::CommandApi (Session& s) : session (s), catalog (s.getEngine())
     registerMixCommands (*this);
     registerSessionCommands (*this);
     registerDeviceCommands (*this);
+    registerAudioCommands (*this);
+    registerAutomationCommands (*this);
 }
 
 void CommandApi::add (CommandSpec spec)

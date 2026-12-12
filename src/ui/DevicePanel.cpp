@@ -21,6 +21,7 @@ public:
         name = p.getName();
         instrument = p.isSynth();
         enabled = p.isEnabled();
+        windowOpen = p.windowState != nullptr && p.windowState->isWindowShowing();
 
         if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&p))
         {
@@ -44,7 +45,13 @@ public:
             a.getDynamicObject()->setProperty ("enabled", ! enabled);
             owner.api.execute ("set_device_enabled", a);
         };
-        openButton.onClick = [this] { owner.api.execute ("open_device_window", trackDevice (owner.track, index)); };
+        openButton.setButtonText (windowOpen ? "Close editor" : "Open editor");
+        openButton.setToggleState (windowOpen, juce::dontSendNotification);
+        openButton.onClick = [this]
+        {
+            owner.api.execute (windowOpen ? "close_device_window" : "open_device_window", trackDevice (owner.track, index));
+            owner.rebuild();
+        };
         removeButton.onClick = [this] { owner.api.execute ("remove_device", trackDevice (owner.track, index)); };
         openButton.setEnabled (! failed);
     }
@@ -77,14 +84,17 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override
     {
         if (! failed)
-            owner.api.execute ("open_device_window", trackDevice (owner.track, index));
+        {
+            owner.api.execute (windowOpen ? "close_device_window" : "open_device_window", trackDevice (owner.track, index));
+            owner.rebuild();
+        }
     }
 
 private:
     DevicePanel& owner;
     int index;
     juce::String name, detail;
-    bool instrument = false, enabled = true, failed = false;
+    bool instrument = false, enabled = true, failed = false, windowOpen = false;
     juce::TextButton powerButton { juce::String::fromUTF8 ("\xe2\x97\x8f") }, openButton { "Open editor" }, removeButton { "x" };
 };
 
@@ -114,7 +124,8 @@ juce::String DevicePanel::computeSignature()
 
     juce::String s = t->itemID.toString() + t->getName();
     for (auto* d : Session::getDevices (*t))
-        s << "|" << d->itemID.toString() << (d->isEnabled() ? "1" : "0");
+        s << "|" << d->itemID.toString() << (d->isEnabled() ? "1" : "0")
+          << (d->windowState != nullptr && d->windowState->isWindowShowing() ? "W" : "w");
     return s;
 }
 

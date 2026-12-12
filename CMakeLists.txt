@@ -43,10 +43,13 @@ set(NOVA_CORE_SOURCES
     src/core/DeviceCommands.cpp
     src/core/MixCommands.cpp
     src/core/SessionCommands.cpp
+    src/core/AudioCommands.cpp
+    src/core/AutomationCommands.cpp
     src/core/PluginCatalog.cpp
     src/core/ControlServer.cpp
     src/core/PluginScanService.cpp
-    src/core/PluginClassifier.cpp)
+    src/core/PluginClassifier.cpp
+    src/core/AifcAudioFormat.cpp)
 
 function(nova_configure target)
     target_include_directories(${target} PRIVATE src)

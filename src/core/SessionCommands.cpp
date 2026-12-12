@@ -49,8 +49,8 @@ struct ExportJob
 {
     std::thread thread;
     std::atomic<bool> running { false };
-    std::atomic<float> progress { 0.0f };
     std::atomic<bool> cancel { false };
+    std::atomic<float> progress { 0.0f };
     juce::CriticalSection lock;
     bool pendingRestore = false, hasResult = false;
     std::unique_ptr<te::Edit::ScopedRenderStatus> renderStatus;   // takes the edit off the audio device while it renders
@@ -63,9 +63,9 @@ struct ExportJob
 
     void start (Session& s, te::Renderer::Parameters params, juce::File out, double, double)
     {
-        renderStatus = std::make_unique<te::Edit::ScopedRenderStatus> (*params.edit, true);
         owner = &s;
-        s.renderInProgress = true;
+        s.beginRender();
+        renderStatus = std::make_unique<te::Edit::ScopedRenderStatus> (*params.edit, true);
         if (thread.joinable())
             thread.join();
         running = true;
@@ -145,7 +145,7 @@ struct ExportJob
         {
             pendingRestore = false;
             renderStatus.reset();   // puts the edit back on the audio device
-            s.renderInProgress = false;
+            s.endRender();
         }
         const juce::ScopedLock sl (lock);
         if (! hasResult)
@@ -162,6 +162,7 @@ ExportJob& exportJob()
     static ExportJob job;
     return job;
 }
+
 } // namespace
 
 void cancelRunningExport (Session& s)
@@ -175,10 +176,6 @@ void cancelRunningExport (Session& s)
 
     job.finish (s);   // joins the render thread, then puts the edit back on the audio device
 }
-
-namespace
-{
-} // namespace
 
 void registerSessionCommands (CommandApi& api)
 {
@@ -278,6 +275,16 @@ void registerSessionCommands (CommandApi& api)
                                                          { "note", "Rendering in the background. Poll get_export_status." } }));
                } });
 
+    api.add ({ "get_export_status", "Progress of the running export, or the result (file, seconds, peak_db, rms_db) of the last one.",
+               Schema::object ({}), false,
+               [] (Session& s, const Args&)
+               {
+                   auto& job = exportJob();
+                   if (job.running.load())
+                       return CommandResult::success (obj ({ { "running", true }, { "progress", (double) job.progress.load() } }));
+                   return job.finish (s);
+               } });
+
     api.add ({ "cancel_export", "Stops the running export and discards the partial file.",
                Schema::object ({}), false,
                [] (Session& s, const Args&)
@@ -289,16 +296,6 @@ void registerSessionCommands (CommandApi& api)
                    cancelRunningExport (s);
                    partial.deleteFile();
                    return CommandResult::success();
-               } });
-
-    api.add ({ "get_export_status", "Progress of the running export, or the result (file, seconds, peak_db, rms_db) of the last one.",
-               Schema::object ({}), false,
-               [] (Session& s, const Args&)
-               {
-                   auto& job = exportJob();
-                   if (job.running.load())
-                       return CommandResult::success (obj ({ { "running", true }, { "progress", (double) job.progress.load() } }));
-                   return job.finish (s);
                } });
 
     api.add ({ "get_scenes", "Shows the clip grid: every scene (row) and, per track, the clip in that slot with its state (empty, stopped, queued, playing).",
@@ -407,7 +404,9 @@ void registerSessionCommands (CommandApi& api)
                    auto handle = clip->getLaunchHandle();
                    if (handle == nullptr)
                        return CommandResult::failure ("That clip cannot be launched");
-                   if (! s.getTransport().isPlaying())
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish");
+                   if (! s.isPlaying())
                        s.getTransport().play (false);
                    handle->play ({});
                    return CommandResult::success (obj ({ { "state", stateOf (*clip) } }));
@@ -432,7 +431,9 @@ void registerSessionCommands (CommandApi& api)
                {
                    auto scene = a.integer ("scene", -1);
                    int launched = 0;
-                   if (! s.getTransport().isPlaying())
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish");
+                   if (! s.isPlaying())
                        s.getTransport().play (false);
                    for (auto* t : s.getTracks())
                    {

@@ -8,7 +8,7 @@ namespace nova
 static constexpr int browserWidth = 230, devicePanelHeight = 160, transportHeight = 50;
 
 MainComponent::MainComponent (CommandApi& a)
-    : api (a), transport (a), arrangement (a), session (a), browser (a.getCatalog()), bottom (a)
+    : api (a), transport (a), arrangement (a), session (a), browser (a), bottom (a)
 {
     setLookAndFeel (&theme);
     juce::LookAndFeel::setDefaultLookAndFeel (&theme);
@@ -41,7 +41,9 @@ MainComponent::MainComponent (CommandApi& a)
     transport.isComputerKeyboardOn = [this] { return computerKeys; };
     arrangement.onSelectionChanged = [this] { selectionChanged(); };
     arrangement.onPluginDropped = [this] (int track, const juce::String& id) { loadPlugin (id, track); };
+    arrangement.onSampleDropped = [this] (int track, const juce::String& path, double beats) { importSample (path, track, beats); };
     browser.onLoad = [this] (const PluginEntry& e) { loadPlugin (e.id, -2); };
+    browser.onLoadSample = [this] (const juce::String& path) { importSample (path, -2, -1.0); };
     browser.onScanPlugins = [this] { showPluginScanner(); };
     bottom.devices.onPluginDropped = [this] (const juce::String& id) { loadPlugin (id, -2); };
 
@@ -272,6 +274,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     }
     // The Session (clip grid) view is switched off for now: it needs a full rework.
     // if (key == juce::KeyPress::tabKey && ! cmd) { setSessionShown (! sessionShown); return true; }
+    if (! cmd && ! shift && ch == 'a')          { arrangement.setAutomationMode (! arrangement.isAutomationMode()); return true; }
     if (cmd && shift && ch == 'f')             { setBottomMaximised (! bottomMaximised); return true; }
     if (cmd && shift && ch == 'a')             { setArrangementFull (! arrangementFull); return true; }
     if (key == juce::KeyPress::escapeKey && arrangementFull)  { setArrangementFull (false); return true; }
@@ -288,7 +291,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 void MainComponent::togglePlay()
 {
-    api.execute (api.getSession().getTransport().isPlaying() ? "stop" : "play");
+    api.execute (api.getSession().isPlaying() ? "stop" : "play");
 }
 
 void MainComponent::addTrack (const char* kind)
@@ -529,7 +532,10 @@ void MainComponent::showPluginScanner()
 
 void MainComponent::showAudioSettings()
 {
-    auto& dm = api.getSession().getEngine().getDeviceManager().deviceManager;
+    auto& s = api.getSession();
+    auto& dm = s.getEngine().getDeviceManager().deviceManager;
+    s.getEngine().getPropertyStorage().getPropertiesFile().setValue ("nova.audioHangs", 0);
+    s.getEdit().getTransport().ensureContextAllocated();
 
     juce::DialogWindow::LaunchOptions o;
     o.dialogTitle = "Audio and MIDI Settings";
@@ -621,6 +627,51 @@ void MainComponent::confirmQuit (std::function<void (bool)> callback)
             callback (result == 2);
         }
     });
+}
+
+void MainComponent::importSample (const juce::String& path, int track, double startBeats)
+{
+    auto& s = api.getSession();
+    int target = track == -2 ? arrangement.getSelectedTrack() : track;
+    auto* existing = target >= 0 ? s.getTrack (target) : nullptr;
+
+    if (existing == nullptr || Session::getKind (*existing) != TrackKind::audio)
+    {
+        auto* createArgs = new juce::DynamicObject();
+        createArgs->setProperty ("kind", "audio");
+        createArgs->setProperty ("name", juce::File (path).getFileNameWithoutExtension());
+        auto created = api.execute ("create_track", juce::var (createArgs));
+        if (! created.ok)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not import sample", created.error);
+            return;
+        }
+        target = (int) created.data["index"];
+    }
+
+    auto beats = startBeats >= 0.0 ? startBeats
+                                   : s.secondsToBeats (s.getTransportPosition().inSeconds());
+    auto* args = new juce::DynamicObject();
+    args->setProperty ("track", target);
+    args->setProperty ("path", path);
+    args->setProperty ("start_beats", juce::jmax (0.0, beats));
+
+    auto r = api.execute ("import_audio_clip", juce::var (args));
+    if (! r.ok)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not import sample", r.error);
+        return;
+    }
+
+    if (auto* t = s.getTrack (target))
+    {
+        auto clips = Session::getClipsInOrder (*t);
+        auto idx = (int) r.data["index"];
+        if (juce::isPositiveAndBelow (idx, (int) clips.size()))
+            arrangement.setSelection (target, clips[(size_t) idx]->itemID);
+        else
+            arrangement.selectTrack (target);
+    }
 }
 
 } // namespace nova

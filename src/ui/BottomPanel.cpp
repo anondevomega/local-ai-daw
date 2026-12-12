@@ -8,9 +8,6 @@ BottomPanel::BottomPanel (CommandApi& api) : devices (api), roll (api)
     addChildComponent (roll);
     addAndMakeVisible (devicesTab);
     addAndMakeVisible (notesTab);
-    addAndMakeVisible (maximiseButton);
-    maximiseButton.setTooltip ("Make this panel fill the window (Cmd+Shift+F, Esc to go back)");
-    maximiseButton.onClick = [this] { if (onToggleMaximise) onToggleMaximise(); };
     devicesTab.onClick = [this] { showTab (Tab::devices); };
     notesTab.onClick = [this] { showTab (Tab::notes); };
     showTab (Tab::devices);
@@ -30,10 +27,8 @@ void BottomPanel::showTab (Tab t, bool takeFocus)
         onTabChanged();
 }
 
-void BottomPanel::setMaximised (bool on)
+void BottomPanel::setMaximised (bool)
 {
-    maximiseButton.setButtonText (on ? "Restore" : "Full screen");
-    maximiseButton.setToggleState (on, juce::dontSendNotification);
 }
 
 void BottomPanel::resized()
@@ -42,7 +37,6 @@ void BottomPanel::resized()
     roll.setBounds (getLocalBounds());
     notesTab.setBounds (getWidth() - 82, 4, 74, 22);
     devicesTab.setBounds (getWidth() - 160, 4, 74, 22);
-    maximiseButton.setBounds (getWidth() - 250, 4, 84, 22);
 }
 
 } // namespace nova

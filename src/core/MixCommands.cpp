@@ -237,9 +237,10 @@ void registerMixCommands (CommandApi& api)
                        return CommandResult::failure ("No single plugin matches '" + a.string ("plugin") + "'. Use list_plugins to find its id.");
                    if (entry->instrument)
                        return CommandResult::failure ("'" + entry->name + "' is an instrument; groups only take effects");
-                   auto plugin = catalog->create (s.getEdit(), *entry);
+                   juce::String loadErr;
+                   auto plugin = catalog->create (s.getEdit(), *entry, loadErr);
                    if (plugin == nullptr)
-                       return CommandResult::failure ("Could not create '" + entry->name + "'");
+                       return CommandResult::failure (loadErr.isNotEmpty() ? loadErr : "Could not create '" + entry->name + "'");
 
                    auto& list = g->pluginList;
                    int at = list.size();
@@ -305,9 +306,10 @@ void registerMixCommands (CommandApi& api)
                        return CommandResult::failure ("No single plugin matches '" + a.string ("plugin") + "'. Use list_plugins to find its id.");
                    if (entry->instrument)
                        return CommandResult::failure ("'" + entry->name + "' is an instrument; the master track takes effects");
-                   auto plugin = catalog->create (s.getEdit(), *entry);
+                   juce::String loadErr;
+                   auto plugin = catalog->create (s.getEdit(), *entry, loadErr);
                    if (plugin == nullptr)
-                       return CommandResult::failure ("Could not create '" + entry->name + "'");
+                       return CommandResult::failure (loadErr.isNotEmpty() ? loadErr : "Could not create '" + entry->name + "'");
 
                    auto& list = s.getEdit().getMasterPluginList();
                    int at = list.size();
