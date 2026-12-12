@@ -53,6 +53,9 @@ void Theme::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce
     else if (highlighted)  c = c.brighter (0.07f);
 
     // Flat, softly rounded buttons with a faint hairline: calmer than boxed controls.
+    // Buttons let the backdrop show through, following the panel transparency setting.
+    if (! b.getToggleState() && Appearance::get().hasBackdrop())
+        c = c.withAlpha (juce::jlimit (0.25f, 1.0f, Appearance::get().getPanelOpacity() + 0.12f));
     g.setColour (c);
     g.fillRoundedRectangle (r, 7.0f);
     g.setColour (juce::Colours::white.withAlpha (b.getToggleState() ? 0.0f : 0.06f));

@@ -361,7 +361,25 @@ void PianoRoll::preview (int pitch, int velocity, bool hold)
 {
     if (auto* mc = getClip())
         if (auto* t = getTrack())
+        {
+            // The selected track is the one the keyboard plays, so audition through that same live path:
+            // it is what already sounds when you play a MIDI keyboard.
+            if (session().getLiveMidiTrack() == t)
+            {
+                session().sendKeyboardNote (pitch, juce::jlimit (1, 127, velocity));
+                if (hold)
+                    heldPreviewPitch = pitch;
+                else
+                    juce::Timer::callAfterDelay (350, [this, pitch, safe = juce::Component::SafePointer<PianoRoll> (this)]
+                    {
+                        if (safe != nullptr)
+                            session().sendKeyboardNote (pitch, 0);
+                    });
+                return;
+            }
+
             t->playGuideNote (pitch, mc->getMidiChannel(), velocity, true, false, ! hold);
+        }
 }
 
 void PianoRoll::mouseMove (const juce::MouseEvent& e)
@@ -519,6 +537,9 @@ void PianoRoll::mouseUp (const juce::MouseEvent& e)
 
     if (mode == Mode::keys)
     {
+        if (heldPreviewPitch >= 0)
+            session().sendKeyboardNote (heldPreviewPitch, 0);
+        heldPreviewPitch = -1;
         if (auto* t = getTrack())
             t->turnOffGuideNotes();
     }

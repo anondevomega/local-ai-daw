@@ -64,7 +64,7 @@ AppearanceDialog::AppearanceDialog()
     dimSlider.setRange (0.0, 0.9, 0.01);
     dimSlider.setNumDecimalPlacesToDisplay (2);
     dimSlider.onValueChange = [this] { Appearance::get().setBackdropDim ((float) dimSlider.getValue()); };
-    opacitySlider.setRange (0.3, 1.0, 0.01);
+    opacitySlider.setRange (0.12, 1.0, 0.01);
     opacitySlider.setNumDecimalPlacesToDisplay (2);
     opacitySlider.onValueChange = [this] { Appearance::get().setPanelOpacity ((float) opacitySlider.getValue()); };
 

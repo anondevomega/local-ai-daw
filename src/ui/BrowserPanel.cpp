@@ -110,6 +110,13 @@ void BrowserPanel::refresh()
 
         for (auto& k : keys)
         {
+            // Every section starts folded; the user opens the ones they want.
+            if (! seenGroups.contains (k))
+            {
+                seenGroups.add (k);
+                collapsed.addIfNotAlreadyThere (k);
+            }
+
             int n = 0;
             for (auto& e : matches) if (keyOf (e) == k) ++n;
             visible.push_back ({ true, k, n, {} });

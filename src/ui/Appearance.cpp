@@ -48,7 +48,13 @@ void Appearance::load (juce::PropertiesFile* p)
     backdrop = (Backdrop) juce::jlimit (1, 5, props->getIntValue ("lw.backdrop", (int) Backdrop::aurora));
     customImagePath = juce::File (props->getValue ("lw.customImage"));
     dim = (float) juce::jlimit (0.0, 0.9, props->getDoubleValue ("lw.dim", 0.2));
-    panelOpacity = (float) juce::jlimit (0.3, 1.0, props->getDoubleValue ("lw.panelOpacity", 0.55));
+    panelOpacity = (float) juce::jlimit (0.12, 1.0, props->getDoubleValue ("lw.panelOpacity", 0.38));
+    // One-time nudge towards the glassier look people asked for.
+    if (props->getIntValue ("nova.glassVersion", 0) < 1)
+    {
+        panelOpacity = juce::jmin (panelOpacity, 0.38f);
+        props->setValue ("nova.glassVersion", 1);
+    }
     accentIndex = juce::jlimit (0, (int) std::size (accents) - 1, props->getIntValue ("lw.accent", 0));
 
     if (backdrop == Backdrop::custom && ! customImagePath.existsAsFile())
@@ -72,7 +78,7 @@ void Appearance::changed()
 void Appearance::setBackdrop (Backdrop b)           { backdrop = b; changed(); }
 void Appearance::setCustomImage (const juce::File& f)  { customImagePath = f; backdrop = Backdrop::custom; changed(); }
 void Appearance::setBackdropDim (float v)           { dim = juce::jlimit (0.0f, 0.9f, v); changed(); }
-void Appearance::setPanelOpacity (float v)          { panelOpacity = juce::jlimit (0.3f, 1.0f, v); changed(); }
+void Appearance::setPanelOpacity (float v)          { panelOpacity = juce::jlimit (0.12f, 1.0f, v); changed(); }
 void Appearance::setAccentIndex (int i)             { accentIndex = juce::jlimit (0, (int) std::size (accents) - 1, i); changed(); }
 
 //==============================================================================

@@ -18,7 +18,7 @@ public:
     Backdrop getBackdrop() const noexcept       { return backdrop; }
     juce::File getCustomImage() const           { return customImagePath; }
     float getBackdropDim() const noexcept       { return dim; }           // 0 = full brightness, 1 = black
-    float getPanelOpacity() const noexcept      { return panelOpacity; }  // 0.35 (glass) .. 1 (solid)
+    float getPanelOpacity() const noexcept      { return panelOpacity; }  // 0.12 (glass) .. 1 (solid)
     int getAccentIndex() const noexcept         { return accentIndex; }
 
     void setBackdrop (Backdrop);
@@ -45,7 +45,7 @@ private:
     juce::PropertiesFile* props = nullptr;
     Backdrop backdrop = Backdrop::aurora;
     juce::File customImagePath;
-    float dim = 0.2f, panelOpacity = 0.55f;
+    float dim = 0.2f, panelOpacity = 0.38f;
     int accentIndex = 0;
 
     void changed();

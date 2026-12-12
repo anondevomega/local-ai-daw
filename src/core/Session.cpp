@@ -67,6 +67,11 @@ juce::Result Session::saveSong (const juce::File& asFile)
     if (! target.getParentDirectory().createDirectory())
         return juce::Result::fail ("Could not create folder " + target.getParentDirectory().getFullPathName());
 
+    // Ask every hosted plugin for its current state now, so patches and settings changed since the last
+    // automatic flush (a Dynamics knob, a loaded patch) are in the file.
+    for (auto* p : te::getAllPlugins (*edit, false))
+        p->flushPluginStateToValueTree();
+
     te::EditFileOperations ops (*edit);
 
     if (! ops.writeToFile (target, false))

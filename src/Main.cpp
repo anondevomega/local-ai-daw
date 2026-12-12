@@ -143,9 +143,16 @@ public:
         if (api == nullptr)
             return;
 
-        for (auto& arg : juce::StringArray::fromTokens (commandLine, true))
+        // Finder passes the path as one string, spaces and all, so try the whole line before splitting it.
+        juce::StringArray candidates;
+        candidates.add (commandLine.trim().unquoted());
+        candidates.addArray (juce::StringArray::fromTokens (commandLine, true));
+
+        for (auto& arg : candidates)
         {
             auto path = arg.unquoted();
+            if (path.startsWith ("file://"))
+                path = juce::URL::removeEscapeChars (path.fromFirstOccurrenceOf ("file://", false, false));
             juce::File f (path);
 
             if (f.existsAsFile() && (f.hasFileExtension ("novasong") || f.hasFileExtension ("lwsong")))

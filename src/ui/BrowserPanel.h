@@ -37,6 +37,7 @@ private:
     juce::ListBox list { {}, this };
     std::vector<Row> visible;
     Group group = Group::type;
+    juce::StringArray seenGroups;   // groups already shown once, so new ones start folded
     juce::StringArray collapsed;   // group titles the user folded away
     Filter filter = Filter::all;
     int scannedCount = 0;
