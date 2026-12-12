@@ -88,6 +88,21 @@ void BrowserPanel::refresh()
         matches.push_back (e);
     }
 
+    // Favorites first, in every grouping. Open by default: it is the shortlist.
+    {
+        juce::Array<int> favs;
+        for (int i = 0; i < (int) matches.size(); ++i)
+            if (catalog.isFavorite (matches[(size_t) i].id))
+                favs.add (i);
+        if (! favs.isEmpty())
+        {
+            visible.push_back ({ true, "Favorites", favs.size(), {} });
+            if (query.isNotEmpty() || ! collapsed.contains ("Favorites"))
+                for (auto i : favs)
+                    visible.push_back ({ false, {}, 0, matches[(size_t) i] });
+        }
+    }
+
     if (group == Group::az)
     {
         for (auto& e : matches)
@@ -134,8 +149,26 @@ void BrowserPanel::refresh()
     repaint();
 }
 
-void BrowserPanel::listBoxItemClicked (int row, const juce::MouseEvent&)
+void BrowserPanel::listBoxItemClicked (int row, const juce::MouseEvent& e)
 {
+    if (juce::isPositiveAndBelow (row, (int) visible.size()) && ! visible[(size_t) row].header)
+    {
+        auto id = visible[(size_t) row].entry.id;
+        auto fav = catalog.isFavorite (id);
+        if (e.mods.isPopupMenu())
+        {
+            juce::PopupMenu m;
+            m.addItem (fav ? "Remove from Favorites" : "Add to Favorites", [this, id, fav] { catalog.setFavorite (id, ! fav); refresh(); });
+            m.showMenuAsync ({});
+        }
+        else if (e.x >= list.getWidth() - 30)
+        {
+            catalog.setFavorite (id, ! fav);
+            refresh();
+        }
+        return;
+    }
+
     if (juce::isPositiveAndBelow (row, (int) visible.size()) && visible[(size_t) row].header)
     {
         auto& t = visible[(size_t) row].title;
@@ -191,6 +224,16 @@ void BrowserPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
     auto detail = e.format == "Built-in" ? juce::String ("Built-in  ") + e.type
                 : (group == Group::brand ? e.type : e.brand) + "  " + fmt;
     g.drawText (detail, 24, 18, w - 30, 13, juce::Justification::centredLeft, true);
+
+    // A star on the right: filled when favourite. Click it to toggle.
+    if (e.format != "Built-in" || true)
+    {
+        auto fav = catalog.isFavorite (e.id);
+        juce::Path star;
+        star.addStar ({ (float) w - 16.0f, (float) h * 0.5f }, 5, 3.0f, 7.0f);
+        g.setColour (fav ? juce::Colour (0xffe8c25a) : Palette::textDim.withAlpha (0.35f));
+        if (fav) g.fillPath (star); else g.strokePath (star, juce::PathStrokeType (1.0f));
+    }
 }
 
 void BrowserPanel::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)

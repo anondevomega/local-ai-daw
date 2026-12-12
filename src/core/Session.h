@@ -57,6 +57,9 @@ public:
     /** True while an export is rendering: the song must not be replaced or closed then. */
     std::atomic<bool> renderInProgress { false };
 
+    /** Things the user should know about the last start (a device that hung, a frozen run); get_app_notice reports it. */
+    juce::String startupNotice;
+
     /** Plays a note on the live track from the computer keyboard (velocity 0 = note off). */
     void sendKeyboardNote (int note, int velocity);
     /** Re-reads the list of MIDI ports when something was plugged in or removed. Cheap; call from a timer. */

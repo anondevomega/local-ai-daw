@@ -13,6 +13,7 @@ juce::var PluginEntry::toVar() const
     o->setProperty ("kind", instrument ? "instrument" : "effect");
     if (category.isNotEmpty())
         o->setProperty ("category", category);
+    o->setProperty ("favorite", favorite);
     o->setProperty ("type", type);
     o->setProperty ("brand", brand);
     return juce::var (o);
@@ -78,6 +79,7 @@ std::vector<PluginEntry> PluginCatalog::getEntries() const
     {
         e.type = e.format == "Built-in" ? (e.category == "Dynamics" ? "Compressor" : e.category == "Synth" || e.category == "Sampler" ? e.category : e.category)
                                         : PluginClassifier::classify (e.name, e.vendor, e.category, e.instrument);
+        e.favorite = isFavorite (e.id);
         e.brand = e.format == "Built-in" ? juce::String ("Nova built-in") : PluginClassifier::tidyBrand (e.vendor, e.name);
     }
     return entries;
@@ -109,6 +111,23 @@ std::optional<PluginEntry> PluginCatalog::find (const juce::String& idOrName) co
     }
 
     return match;
+}
+
+bool PluginCatalog::isFavorite (const juce::String& id) const
+{
+    auto& props = engine.getPropertyStorage().getPropertiesFile();
+    return juce::StringArray::fromLines (props.getValue ("nova.favorites")).contains (id);
+}
+
+void PluginCatalog::setFavorite (const juce::String& id, bool favorite)
+{
+    auto& props = engine.getPropertyStorage().getPropertiesFile();
+    auto ids = juce::StringArray::fromLines (props.getValue ("nova.favorites"));
+    ids.removeString (id);
+    if (favorite)
+        ids.add (id);
+    props.setValue ("nova.favorites", ids.joinIntoString ("\n"));
+    props.saveIfNeeded();
 }
 
 te::Plugin::Ptr PluginCatalog::create (te::Edit& edit, const PluginEntry& entry) const

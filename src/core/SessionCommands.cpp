@@ -50,6 +50,7 @@ struct ExportJob
     std::thread thread;
     std::atomic<bool> running { false };
     std::atomic<float> progress { 0.0f };
+    std::atomic<bool> cancel { false };
     juce::CriticalSection lock;
     bool pendingRestore = false, hasResult = false;
     std::unique_ptr<te::Edit::ScopedRenderStatus> renderStatus;   // takes the edit off the audio device while it renders
@@ -68,6 +69,7 @@ struct ExportJob
         if (thread.joinable())
             thread.join();
         running = true;
+        cancel = false;
         progress = 0.0f;
         pendingRestore = true;
         hasResult = false;
@@ -81,6 +83,7 @@ struct ExportJob
             juce::int64 samples = 0;
             {
                 te::Renderer::RenderTask task ("Export", params, &progress, nullptr);
+                task.setCancellationCheck ([this] { return cancel.load(); });
                 if (task.errorMessage.isNotEmpty())
                     err = "Render failed: " + task.errorMessage;
                 else
@@ -161,8 +164,28 @@ ExportJob& exportJob()
 }
 } // namespace
 
+void cancelRunningExport (Session& s)
+{
+    auto& job = exportJob();
+    job.cancel = true;
+
+    // The render may need the message thread for a moment (building its graph), so keep it serviced while waiting.
+    for (int i = 0; i < 400 && job.running.load(); ++i)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (25);
+
+    job.finish (s);   // joins the render thread, then puts the edit back on the audio device
+}
+
+namespace
+{
+} // namespace
+
 void registerSessionCommands (CommandApi& api)
 {
+    api.add ({ "get_app_notice", "Reports problems from the last start (for example: Nova froze on a plugin and restarted, or an audio device did not answer). Empty text means all is well.",
+               Schema::object ({}), false,
+               [] (Session& s, const Args&) { return CommandResult::success (obj ({ { "notice", s.startupNotice } })); } });
+
     api.add ({ "get_view", "Reports what the app window shows: active view (arrangement or session), visible beat range, zoom, track lane height, selection. Empty when running without a window.",
                Schema::object ({}), false,
                [] (Session& s, const Args&)
@@ -253,6 +276,19 @@ void registerSessionCommands (CommandApi& api)
 
                    return CommandResult::success (obj ({ { "started", true }, { "file", file.getFullPathName() },
                                                          { "note", "Rendering in the background. Poll get_export_status." } }));
+               } });
+
+    api.add ({ "cancel_export", "Stops the running export and discards the partial file.",
+               Schema::object ({}), false,
+               [] (Session& s, const Args&)
+               {
+                   auto& job = exportJob();
+                   if (! job.running.load())
+                       return CommandResult::failure ("No export is running");
+                   juce::File partial (job.file);
+                   cancelRunningExport (s);
+                   partial.deleteFile();
+                   return CommandResult::success();
                } });
 
     api.add ({ "get_export_status", "Progress of the running export, or the result (file, seconds, peak_db, rms_db) of the last one.",

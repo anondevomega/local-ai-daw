@@ -46,10 +46,21 @@ public:
             props.saveIfNeeded();
         }
         openAudioSafely();
+        startFreezeWatchdog();
 
         session = std::make_unique<Session> (*engine);
+        session->startupNotice = audioNotice;
         api = std::make_unique<CommandApi> (*session);
         control = std::make_unique<ControlServer> (*api);   // lets nova-mcp (Claude Desktop) drive this window
+        if (! control->isListening())
+            session->startupNotice += juce::String (session->startupNotice.isEmpty() ? "" : "\n\n")
+                                    + "Nova could not open its control port (127.0.0.1:47800-47809 are all in use), so Claude Desktop cannot connect. "
+                                      "Nova keeps trying every 10 seconds, so closing the other app using them is enough.";
+        controlRetry = std::make_unique<ControlRetry> (*this);
+        if (control->isListening() && control->getPort() != ControlServer::defaultPort)
+            session->startupNotice += juce::String (session->startupNotice.isEmpty() ? "" : "\n\n")
+                                    + "Port " + juce::String (ControlServer::defaultPort) + " was taken by another app, so Nova's control server uses port "
+                                    + juce::String (control->getPort()) + ". nova-mcp finds it automatically.";
         window = std::make_unique<MainWindow> (*api);
 
         openFromCommandLine (commandLine);
@@ -72,49 +83,59 @@ public:
     {
         auto& storage = engine->getPropertyStorage();
         auto& props = storage.getPropertiesFile();
-        auto inProgress = props.getBoolValue ("nova.audioOpening", false);
+        // Only the watchdog below sets this, when the device open itself timed out. A start that was merely
+        // quit or killed (or frozen on something else, like a plugin) never counts against the audio device.
+        auto timedOut = props.getBoolValue ("nova.audioTimedOut", false);
         auto hangs = props.getIntValue ("nova.audioHangs", 0);
+
+        // Earlier builds counted any interrupted start as an audio failure and could leave audio switched off for good.
+        if (! props.containsKey ("nova.audioTimedOut"))
+        {
+            hangs = 0;
+            props.setValue ("nova.audioHangs", 0);
+        }
 
         juce::String savedName;
         if (auto xml = storage.getXmlProperty (te::SettingID::audio_device_setup))
             savedName = xml->getStringAttribute ("audioOutputDeviceName");
 
-        if (inProgress)
+        if (timedOut)
         {
-            // The last start never finished opening audio: forget that device and use the default one.
+            // The last attempt to open this device never answered: forget it and use the default one.
             storage.removeProperty (te::SettingID::audio_device_setup);
-            props.setValue ("nova.audioHangs", ++hangs);
+            props.setValue ("nova.audioTimedOut", false);
             audioNotice = "Nova could not open the audio device" + (savedName.isNotEmpty() ? " \"" + savedName + "\"" : juce::String())
                           + " (it did not respond), so it switched to the default output. Choose another one under Options > Audio and MIDI Settings.";
         }
 
         if (hangs >= 2)
         {
-            props.setValue ("nova.audioOpening", false);
+            // Two timeouts in a row: start once without audio, then try again normally next time.
+            props.setValue ("nova.audioHangs", 0);
             props.saveIfNeeded();
             audioNotice = "Audio is off: the audio devices did not respond on the last starts. Nova opened without sound. "
                           "Check your audio interface, then choose a device under Options > Audio and MIDI Settings.";
             return;
         }
 
-        props.setValue ("nova.audioOpening", true);
         props.saveIfNeeded();
 
         std::atomic<bool> finished { false };
-        std::thread watchdog ([&finished, &props]
+        std::thread watchdog ([&finished, &props, hangs]
         {
             for (int i = 0; i < 100 && ! finished.load(); ++i)   // 10 seconds
                 std::this_thread::sleep_for (std::chrono::milliseconds (100));
 
             if (! finished.load())
             {
-                props.saveIfNeeded();   // nova.audioOpening stays set, so the next start drops the saved device
+                props.setValue ("nova.audioTimedOut", true);
+                props.setValue ("nova.audioHangs", hangs + 1);
+                props.saveIfNeeded();
                 // "open -n" forces a fresh instance; plain startAsProcess would just re-activate this stuck one.
-               #if JUCE_MAC
                 juce::ChildProcess relaunch;
+               #if JUCE_MAC
                 relaunch.start (juce::StringArray { "/usr/bin/open", "-n", juce::File::getSpecialLocation (juce::File::currentApplicationFile).getFullPathName() });
                #else
-                juce::ChildProcess relaunch;
                 relaunch.start (juce::StringArray { juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName() });
                #endif
                 std::this_thread::sleep_for (std::chrono::milliseconds (500));
@@ -126,9 +147,8 @@ public:
         finished = true;
         watchdog.join();
 
-        props.setValue ("nova.audioOpening", false);
-        if (! inProgress)
-            props.setValue ("nova.audioHangs", 0);
+        props.setValue ("nova.audioHangs", 0);
+        props.setValue ("nova.audioTimedOut", false);
         props.saveIfNeeded();
     }
 
@@ -165,8 +185,87 @@ public:
 
     juce::String audioNotice;
 
+    //==============================================================================
+    /** If the main thread stops responding for two minutes (a plugin waiting on a dead drive or a licence prompt,
+        say), Nova restarts itself instead of staying frozen, and says what happened on the next start. */
+    struct FreezeWatchdog : private juce::Timer
+    {
+        explicit FreezeWatchdog (juce::PropertiesFile& p) : props (p)
+        {
+            beat = juce::Time::getMillisecondCounter();
+            startTimer (500);
+            thread = std::thread ([this]
+            {
+                while (! stop.load())
+                {
+                    std::this_thread::sleep_for (std::chrono::seconds (1));
+                    if (! stop.load() && (juce::uint32) (juce::Time::getMillisecondCounter() - beat.load()) > 120000u)
+                    {
+                        props.setValue ("nova.hangNotice", "Nova stopped responding for two minutes (usually a plugin waiting on a drive or a licence window) "
+                                                           "and was restarted. The song that was open was not reopened. Unsaved changes in it were lost.");
+                        props.saveIfNeeded();
+                       #if JUCE_MAC
+                        juce::ChildProcess relaunch;
+                        relaunch.start (juce::StringArray { "/usr/bin/open", "-n", juce::File::getSpecialLocation (juce::File::currentApplicationFile).getFullPathName() });
+                        std::this_thread::sleep_for (std::chrono::milliseconds (500));
+                       #endif
+                        std::_Exit (0);
+                    }
+                }
+            });
+        }
+
+        ~FreezeWatchdog() override
+        {
+            stop = true;
+            stopTimer();
+            thread.join();
+        }
+
+    private:
+        void timerCallback() override   { beat = juce::Time::getMillisecondCounter(); }
+
+        juce::PropertiesFile& props;
+        std::atomic<juce::uint32> beat { 0 };
+        std::atomic<bool> stop { false };
+        std::thread thread;
+    };
+
+    std::unique_ptr<FreezeWatchdog> freezeWatchdog;
+
+    /** Keeps trying to open the control port until it works, so Claude Desktop can connect later. */
+    struct ControlRetry : private juce::Timer
+    {
+        explicit ControlRetry (NovaApplication& a) : app (a)    { startTimer (10000); }
+        void timerCallback() override
+        {
+            if (app.control != nullptr && ! app.control->isListening() && app.control->tryListen())
+                if (app.session != nullptr)
+                    app.session->startupNotice = "The control port is open now, on port " + juce::String (app.control->getPort()) + ".";
+        }
+        NovaApplication& app;
+    };
+    std::unique_ptr<ControlRetry> controlRetry;
+
+    void startFreezeWatchdog()
+    {
+        auto& props = engine->getPropertyStorage().getPropertiesFile();
+        auto notice = props.getValue ("nova.hangNotice");
+        if (notice.isNotEmpty())
+        {
+            audioNotice = (audioNotice.isNotEmpty() ? audioNotice + "\n\n" : juce::String()) + notice;
+            props.removeValue ("nova.hangNotice");
+            props.saveIfNeeded();
+        }
+        freezeWatchdog = std::make_unique<FreezeWatchdog> (props);
+    }
+
     void shutdown() override
     {
+        controlRetry = nullptr;
+        freezeWatchdog = nullptr;
+        if (session != nullptr)
+            cancelRunningExport (*session);   // never tear the song down under a render thread
         window = nullptr;
         control = nullptr;
         api = nullptr;

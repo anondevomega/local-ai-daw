@@ -31,11 +31,38 @@ bool onMessageThread (Fn fn, int timeoutMs = 120000)
 }
 } // namespace
 
-ControlServer::ControlServer (CommandApi& a, int p) : juce::Thread ("Nova control server"), api (a), port (p)
+ControlServer::ControlServer (CommandApi& a, int p) : juce::Thread ("Nova control server"), api (a), port (p), preferredPort (p)
 {
-    listening = server.createListener (port, "127.0.0.1");
+    tryListen();
+}
+
+bool ControlServer::tryListen()
+{
     if (listening)
+        return true;
+
+    // Another program (a second copy of Nova, a fork) may already hold the preferred port: use the next free one
+    // and write it to a file, which nova-mcp reads, so both can run side by side.
+    for (int i = 0; i < 10 && ! listening; ++i)
+    {
+        port = preferredPort + i;
+        listening = server.createListener (port, "127.0.0.1");
+    }
+
+    if (listening)
+    {
         startThread();
+        auto file = portFile();
+        file.getParentDirectory().createDirectory();
+        file.replaceWithText (juce::String (port) + "\n");
+    }
+
+    return listening;
+}
+
+juce::File ControlServer::portFile()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Nova").getChildFile ("control-port");
 }
 
 ControlServer::~ControlServer()
@@ -92,6 +119,14 @@ juce::String ControlServer::handleLine (const juce::String& line)
 
     auto method = msg.getProperty ("method", {}).toString();
     juce::String reply;
+
+    if (method == "hello")
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("app", "Nova");
+        o->setProperty ("port", port);
+        return compact (juce::var (o));
+    }
 
     if (method == "tools/list")
     {

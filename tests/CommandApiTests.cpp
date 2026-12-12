@@ -134,6 +134,12 @@ public:
             expect (eqs.ok && (int) eqs.data["total"] >= 1, "built-in EQ is typed EQ");
             expect ((int) api.execute ("list_plugins", json (R"({"brand": "Nova built-in"})")).data["total"] >= 10, "built-ins have a brand");
 
+            expect (api.execute ("set_favorite_plugin", json (R"({"plugin": "Compressor"})")).ok);
+            auto favs = api.execute ("list_plugins", json (R"({"favorites_only": true})"));
+            expectEquals ((int) favs.data["total"], 1);
+            expect (api.execute ("set_favorite_plugin", json (R"({"plugin": "Compressor", "favorite": false})")).ok);
+            expectEquals ((int) api.execute ("list_plugins", json (R"({"favorites_only": true})")).data["total"], 0);
+
             auto list = api.execute ("list_plugins", json (R"({"kind": "instrument"})"));
             expect (list.ok);
             expect ((int) list.data["total"] >= 2);
@@ -341,6 +347,12 @@ public:
             }
             expect (! (bool) status["running"], "export finished");
             expect ((double) status["seconds"] > 0.5 && (double) status["seconds"] < 1.5, "end_beats = 2 beats at 120 bpm is about 1 s");
+            // Cancelling a render leaves nothing running and the song usable.
+            expect (api.execute ("export_audio", juce::JSON::parse ("{\"path\": \"" + out.getFullPathName().replace ("\\", "/") + "\", \"tail_seconds\": 0}")).ok);
+            api.execute ("cancel_export");
+            expect (! (bool) api.execute ("get_export_status").data["running"], "no export running after cancel");
+            expect (! api.execute ("cancel_export").ok, "nothing left to cancel");
+            expect (api.execute ("get_song_state").ok);
             out.deleteFile();
         }
 
@@ -352,6 +364,13 @@ public:
             expectWithinAbsoluteError ((double) api.execute ("get_song_state").data["tracks"][0]["volume_db"], -6.0, 0.01);
             expect (api.execute ("set_track_volume", json (R"({"track": 0, "db": -3})")).ok);
             expect (! api.execute ("set_track_volume", json (R"({"track": 0})")).ok);
+        }
+
+        beginTest ("App notice");
+        {
+            api.getSession().startupNotice = "test notice";
+            expectEquals (api.execute ("get_app_notice").data["notice"].toString(), juce::String ("test notice"));
+            api.getSession().startupNotice = {};
         }
 
         beginTest ("MIDI inputs");
@@ -419,6 +438,13 @@ public:
         {
             ControlServer server (api, 47899);
             expect (server.isListening());
+            // A second server (another copy of Nova, or a fork) falls back to the next free port.
+            {
+                ControlServer second (api, 47899);
+                expect (second.isListening());
+                expectEquals (second.getPort(), 47900);
+                expectEquals (ControlServer::portFile().loadFileAsString().trim(), juce::String (47900));
+            }
 
             juce::String listReply, callReply, errReply;
             std::atomic<bool> finished { false };

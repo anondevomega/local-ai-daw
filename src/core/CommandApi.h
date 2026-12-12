@@ -105,6 +105,8 @@ juce::var describeSends (Session&, te::AudioTrack&);
 void registerSessionCommands (CommandApi&);
 /** Registers group, return/send and sidechain commands. */
 void registerMixCommands (CommandApi&);
+/** Stops a running export and waits for its thread; call before the song is destroyed. */
+void cancelRunningExport (Session&);
 /** Registers plugin and device-chain commands. */
 void registerDeviceCommands (CommandApi&);
 
