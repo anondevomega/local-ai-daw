@@ -366,6 +366,13 @@ public:
             expect (! api.execute ("set_track_volume", json (R"({"track": 0})")).ok);
         }
 
+        beginTest ("App notice");
+        {
+            api.getSession().startupNotice = "test notice";
+            expectEquals (api.execute ("get_app_notice").data["notice"].toString(), juce::String ("test notice"));
+            api.getSession().startupNotice = {};
+        }
+
         beginTest ("MIDI inputs");
         {
             api.execute ("new_song");

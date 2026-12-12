@@ -182,6 +182,10 @@ namespace
 
 void registerSessionCommands (CommandApi& api)
 {
+    api.add ({ "get_app_notice", "Reports problems from the last start (for example: Nova froze on a plugin and restarted, or an audio device did not answer). Empty text means all is well.",
+               Schema::object ({}), false,
+               [] (Session& s, const Args&) { return CommandResult::success (obj ({ { "notice", s.startupNotice } })); } });
+
     api.add ({ "get_view", "Reports what the app window shows: active view (arrangement or session), visible beat range, zoom, track lane height, selection. Empty when running without a window.",
                Schema::object ({}), false,
                [] (Session& s, const Args&)

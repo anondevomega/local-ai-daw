@@ -46,8 +46,10 @@ public:
             props.saveIfNeeded();
         }
         openAudioSafely();
+        startFreezeWatchdog();
 
         session = std::make_unique<Session> (*engine);
+        session->startupNotice = audioNotice;
         api = std::make_unique<CommandApi> (*session);
         control = std::make_unique<ControlServer> (*api);   // lets nova-mcp (Claude Desktop) drive this window
         window = std::make_unique<MainWindow> (*api);
@@ -165,8 +167,70 @@ public:
 
     juce::String audioNotice;
 
+    //==============================================================================
+    /** If the main thread stops responding for two minutes (a plugin waiting on a dead drive or a licence prompt,
+        say), Nova restarts itself instead of staying frozen, and says what happened on the next start. */
+    struct FreezeWatchdog : private juce::Timer
+    {
+        explicit FreezeWatchdog (juce::PropertiesFile& p) : props (p)
+        {
+            beat = juce::Time::getMillisecondCounter();
+            startTimer (500);
+            thread = std::thread ([this]
+            {
+                while (! stop.load())
+                {
+                    std::this_thread::sleep_for (std::chrono::seconds (1));
+                    if (! stop.load() && (juce::uint32) (juce::Time::getMillisecondCounter() - beat.load()) > 120000u)
+                    {
+                        props.setValue ("nova.hangNotice", "Nova stopped responding for two minutes (usually a plugin waiting on a drive or a licence window) "
+                                                           "and was restarted. The song that was open was not reopened. Unsaved changes in it were lost.");
+                        props.saveIfNeeded();
+                       #if JUCE_MAC
+                        juce::ChildProcess relaunch;
+                        relaunch.start (juce::StringArray { "/usr/bin/open", "-n", juce::File::getSpecialLocation (juce::File::currentApplicationFile).getFullPathName() });
+                        std::this_thread::sleep_for (std::chrono::milliseconds (500));
+                       #endif
+                        std::_Exit (0);
+                    }
+                }
+            });
+        }
+
+        ~FreezeWatchdog() override
+        {
+            stop = true;
+            stopTimer();
+            thread.join();
+        }
+
+    private:
+        void timerCallback() override   { beat = juce::Time::getMillisecondCounter(); }
+
+        juce::PropertiesFile& props;
+        std::atomic<juce::uint32> beat { 0 };
+        std::atomic<bool> stop { false };
+        std::thread thread;
+    };
+
+    std::unique_ptr<FreezeWatchdog> freezeWatchdog;
+
+    void startFreezeWatchdog()
+    {
+        auto& props = engine->getPropertyStorage().getPropertiesFile();
+        auto notice = props.getValue ("nova.hangNotice");
+        if (notice.isNotEmpty())
+        {
+            audioNotice = (audioNotice.isNotEmpty() ? audioNotice + "\n\n" : juce::String()) + notice;
+            props.removeValue ("nova.hangNotice");
+            props.saveIfNeeded();
+        }
+        freezeWatchdog = std::make_unique<FreezeWatchdog> (props);
+    }
+
     void shutdown() override
     {
+        freezeWatchdog = nullptr;
         if (session != nullptr)
             cancelRunningExport (*session);   // never tear the song down under a render thread
         window = nullptr;
