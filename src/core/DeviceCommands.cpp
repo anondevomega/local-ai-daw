@@ -156,11 +156,24 @@ void registerDeviceCommands (CommandApi& api)
                    return CommandResult::success();
                } });
 
+    api.add ({ "set_favorite_plugin", "Stars or unstars a plugin in the browser's Favorites section (kept between launches).",
+               Schema::object ({ P { "plugin", "string", "Plugin id from list_plugins, or its name", true },
+                                 P { "favorite", "boolean", "true = star it, false = remove (default true)" } }), false,
+               [catalog] (Session&, const Args& a)
+               {
+                   auto entry = catalog->find (a.string ("plugin"));
+                   if (! entry.has_value())
+                       return CommandResult::failure ("No single plugin matches '" + a.string ("plugin") + "'. Use list_plugins to find its id.");
+                   catalog->setFavorite (entry->id, a.boolean ("favorite", true));
+                   return CommandResult::success (obj ({ { "plugin", entry->name }, { "favorite", a.boolean ("favorite", true) } }));
+               } });
+
     api.add ({ "list_plugins",
                "Lists instruments and effects you can load: built-ins plus every scanned VST3 and Audio Unit. Filter by text and kind.",
                Schema::object ({ P { "query", "string", "Text to match in name, vendor or category (optional)" },
                                  P { "kind", "string", "instrument, effect or any (default any)",
                                      false, obj ({ { "enum", juce::Array<juce::var> { "instrument", "effect", "any" } } }) },
+                                 P { "favorites_only", "boolean", "Only starred plugins" },
                                  P { "type", "string", "Type: Synth, Keys, Strings, Drums, Sampler, EQ, Compressor, Limiter, Sidechain, Reverb, Delay, Saturation, Filter, Modulation, Pitch, Utility, Other (optional)" },
                                  P { "brand", "string", "Brand/vendor, e.g. Arturia, u-he, FabFilter (optional)" },
                                  P { "limit", "integer", "Max results, default 100", false, range (1, 1000) } }), false,
@@ -176,6 +189,7 @@ void registerDeviceCommands (CommandApi& api)
                    {
                        if (kind == "instrument" && ! e.instrument) continue;
                        if (kind == "effect" && e.instrument) continue;
+                       if (a.boolean ("favorites_only", false) && ! e.favorite) continue;
                        if (a.string ("type").isNotEmpty() && ! e.type.equalsIgnoreCase (a.string ("type"))) continue;
                        if (a.string ("brand").isNotEmpty() && ! e.brand.containsIgnoreCase (a.string ("brand"))) continue;
                        if (query.isNotEmpty() && ! (e.name.containsIgnoreCase (query) || e.vendor.containsIgnoreCase (query)

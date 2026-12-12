@@ -134,6 +134,12 @@ public:
             expect (eqs.ok && (int) eqs.data["total"] >= 1, "built-in EQ is typed EQ");
             expect ((int) api.execute ("list_plugins", json (R"({"brand": "Nova built-in"})")).data["total"] >= 10, "built-ins have a brand");
 
+            expect (api.execute ("set_favorite_plugin", json (R"({"plugin": "Compressor"})")).ok);
+            auto favs = api.execute ("list_plugins", json (R"({"favorites_only": true})"));
+            expectEquals ((int) favs.data["total"], 1);
+            expect (api.execute ("set_favorite_plugin", json (R"({"plugin": "Compressor", "favorite": false})")).ok);
+            expectEquals ((int) api.execute ("list_plugins", json (R"({"favorites_only": true})")).data["total"], 0);
+
             auto list = api.execute ("list_plugins", json (R"({"kind": "instrument"})"));
             expect (list.ok);
             expect ((int) list.data["total"] >= 2);
