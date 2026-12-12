@@ -18,6 +18,8 @@ public:
     ~ControlServer() override;
 
     bool isListening() const noexcept   { return listening; }
+    /** If nothing could be bound yet, tries again (the other program may have quit). True when listening. */
+    bool tryListen();
     int getPort() const noexcept        { return port; }
 
     /** Where the chosen port is written for nova-mcp to read. */
@@ -28,7 +30,7 @@ private:
     juce::String handleLine (const juce::String&);
 
     CommandApi& api;
-    int port;
+    int port, preferredPort;
     std::atomic<bool> listening { false };
     juce::StreamingSocket server;
 };

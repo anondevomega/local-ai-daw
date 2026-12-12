@@ -31,13 +31,21 @@ bool onMessageThread (Fn fn, int timeoutMs = 120000)
 }
 } // namespace
 
-ControlServer::ControlServer (CommandApi& a, int p) : juce::Thread ("Nova control server"), api (a), port (p)
+ControlServer::ControlServer (CommandApi& a, int p) : juce::Thread ("Nova control server"), api (a), port (p), preferredPort (p)
 {
+    tryListen();
+}
+
+bool ControlServer::tryListen()
+{
+    if (listening)
+        return true;
+
     // Another program (a second copy of Nova, a fork) may already hold the preferred port: use the next free one
     // and write it to a file, which nova-mcp reads, so both can run side by side.
     for (int i = 0; i < 10 && ! listening; ++i)
     {
-        port = p + i;
+        port = preferredPort + i;
         listening = server.createListener (port, "127.0.0.1");
     }
 
@@ -48,6 +56,8 @@ ControlServer::ControlServer (CommandApi& a, int p) : juce::Thread ("Nova contro
         file.getParentDirectory().createDirectory();
         file.replaceWithText (juce::String (port) + "\n");
     }
+
+    return listening;
 }
 
 juce::File ControlServer::portFile()

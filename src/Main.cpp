@@ -55,8 +55,9 @@ public:
         if (! control->isListening())
             session->startupNotice += juce::String (session->startupNotice.isEmpty() ? "" : "\n\n")
                                     + "Nova could not open its control port (127.0.0.1:47800-47809 are all in use), so Claude Desktop cannot connect. "
-                                      "Close the other app using those ports and restart Nova.";
-        else if (control->getPort() != ControlServer::defaultPort)
+                                      "Nova keeps trying every 10 seconds, so closing the other app using them is enough.";
+        controlRetry = std::make_unique<ControlRetry> (*this);
+        if (control->isListening() && control->getPort() != ControlServer::defaultPort)
             session->startupNotice += juce::String (session->startupNotice.isEmpty() ? "" : "\n\n")
                                     + "Port " + juce::String (ControlServer::defaultPort) + " was taken by another app, so Nova's control server uses port "
                                     + juce::String (control->getPort()) + ". nova-mcp finds it automatically.";
@@ -232,6 +233,20 @@ public:
 
     std::unique_ptr<FreezeWatchdog> freezeWatchdog;
 
+    /** Keeps trying to open the control port until it works, so Claude Desktop can connect later. */
+    struct ControlRetry : private juce::Timer
+    {
+        explicit ControlRetry (NovaApplication& a) : app (a)    { startTimer (10000); }
+        void timerCallback() override
+        {
+            if (app.control != nullptr && ! app.control->isListening() && app.control->tryListen())
+                if (app.session != nullptr)
+                    app.session->startupNotice = "The control port is open now, on port " + juce::String (app.control->getPort()) + ".";
+        }
+        NovaApplication& app;
+    };
+    std::unique_ptr<ControlRetry> controlRetry;
+
     void startFreezeWatchdog()
     {
         auto& props = engine->getPropertyStorage().getPropertiesFile();
@@ -247,6 +262,7 @@ public:
 
     void shutdown() override
     {
+        controlRetry = nullptr;
         freezeWatchdog = nullptr;
         if (session != nullptr)
             cancelRunningExport (*session);   // never tear the song down under a render thread
