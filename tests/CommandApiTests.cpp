@@ -344,6 +344,16 @@ public:
             out.deleteFile();
         }
 
+        beginTest ("Track volume aliases");
+        {
+            api.execute ("new_song");
+            api.execute ("create_track", json (R"({"kind": "midi"})"));
+            expect (api.execute ("set_track_volume", json (R"({"track": 0, "volume_db": -6})")).ok);
+            expectWithinAbsoluteError ((double) api.execute ("get_song_state").data["tracks"][0]["volume_db"], -6.0, 0.01);
+            expect (api.execute ("set_track_volume", json (R"({"track": 0, "db": -3})")).ok);
+            expect (! api.execute ("set_track_volume", json (R"({"track": 0})")).ok);
+        }
+
         beginTest ("MIDI inputs");
         {
             api.execute ("new_song");

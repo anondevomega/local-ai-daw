@@ -246,14 +246,17 @@ void registerCoreCommands (CommandApi& api)
                } });
 
     api.add ({ "set_track_volume", "Sets a track's volume in dB (0 = unity, -inf..+6).",
-               Schema::object ({ trackArg, P { "db", "number", "Volume in dB, -100 to 6", true, range (-100, 6) } }), true,
+               Schema::object ({ trackArg, P { "db", "number", "Volume in dB, -100 to 6 (volume_db also works)", false, range (-100, 6) },
+                                 P { "volume_db", "number", "Same as db", false, range (-100, 6) } }), true,
                [] (Session& s, const Args& a)
                {
                    juce::String error;
                    auto* t = trackFrom (s, a, error);
                    FAIL_IF_NULL (t)
+                   if (! a.has ("db") && ! a.has ("volume_db"))
+                       return CommandResult::failure ("Give the volume as db (in dB)");
                    if (auto* v = t->getVolumePlugin())
-                       v->setVolumeDb ((float) juce::jlimit (-100.0, 6.0, a.number ("db", 0)));
+                       v->setVolumeDb ((float) juce::jlimit (-100.0, 6.0, a.has ("db") ? a.number ("db", 0) : a.number ("volume_db", 0)));
                    return CommandResult::success();
                } });
 

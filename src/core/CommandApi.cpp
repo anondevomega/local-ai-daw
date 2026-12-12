@@ -180,7 +180,26 @@ juce::var CommandApi::listTools() const
     {
         auto* o = new juce::DynamicObject();
         o->setProperty ("name", c.name);
-        o->setProperty ("description", c.description);
+        // Many MCP clients only show the description, so spell the argument names out there too.
+        juce::String desc = c.description;
+        if (auto* props = c.inputSchema.getProperty ("properties", {}).getDynamicObject(); props != nullptr && props->getProperties().size() > 0)
+        {
+            juce::StringArray required;
+            if (auto* req = c.inputSchema.getProperty ("required", {}).getArray())
+                for (auto& r : *req)
+                    required.add (r.toString());
+
+            juce::StringArray parts;
+            for (auto& nv : props->getProperties())
+            {
+                auto type = nv.value.getProperty ("type", "").toString();
+                auto what = nv.value.getProperty ("description", "").toString();
+                parts.add (nv.name.toString() + " (" + type + (required.contains (nv.name.toString()) ? ", required" : "") + ")"
+                           + (what.isNotEmpty() ? ": " + what : juce::String()));
+            }
+            desc += "  Arguments: " + parts.joinIntoString ("; ") + ".";
+        }
+        o->setProperty ("description", desc);
         o->setProperty ("inputSchema", c.inputSchema);
         tools.add (juce::var (o));
     }
