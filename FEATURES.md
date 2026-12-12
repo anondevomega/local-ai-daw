@@ -1,6 +1,6 @@
 # Nova feature list
 
-Baseline: `main` at `7f2085b` (2026-12-12). Both versions of Nova start from this list. When you
+Baseline: `main` at `f0538fd` (2026-12-12). Both versions of Nova start from this list. When you
 add, change or remove something, edit this file and tag the line, for example
 `[added]`, `[changed]`, `[removed]`, `[fixed]`, so the two versions can be compared line by line.
 
@@ -45,6 +45,7 @@ Status: ✅ works · 🟡 partial or buggy · ⛔ disabled · 📝 planned
 ## Plugins and devices
 - ✅ VST3 and Audio Unit scanning, each plugin tested in a separate `nova-scan` process
 - ✅ Browser grouped by type and brand, searchable, sections start folded; double-click or drag to load
+- ✅ Favorite plugins (star in the browser, Favorites section on top)
 - ✅ Per-track device chain: load, remove, reorder, enable/bypass, parameters, presets,
   save/load device presets, open plugin editor windows
 - ✅ Built-in synth, sampler and effects (Tracktion's)
@@ -53,13 +54,14 @@ Status: ✅ works · 🟡 partial or buggy · ⛔ disabled · 📝 planned
 
 ## MIDI and audio I/O
 - ✅ Audio and MIDI device settings; audio device opened under a startup watchdog
+- ✅ Restarts itself if the main thread freezes for two minutes; `get_app_notice` says why
 - ✅ MIDI keyboard: MIDI menu, hot-plug, plays/records into the armed or selected track
 - ✅ Computer MIDI keyboard (M toggles, Z/X octave)
 - 🟡 AIFC (compressed AIFF) files fail to decode
 
 ## Export
 - ✅ Export to WAV in the background (plugins and master chain), end point, solo and track lists,
-  progress and peak/RMS via `get_export_status`
+  progress and peak/RMS via `get_export_status`, `cancel_export`; a running export is cancelled on quit
 - 🟡 Can crash (SIGSEGV in `getLoopRange`) while the transport is detached during export
 - 📝 Stems
 
@@ -69,16 +71,16 @@ Status: ✅ works · 🟡 partial or buggy · ⛔ disabled · 📝 planned
   six accent colours; saved between runs
 
 ## AI control
-- ✅ Command API with 75 commands and JSON Schemas (list below); UI uses the same commands
-- ✅ Control server on 127.0.0.1:47800 while the app runs
-- ✅ `nova-mcp` stdio MCP server in the app bundle for Claude Desktop / Cowork
+- ✅ Command API with 78 commands and JSON Schemas (list below); UI uses the same commands
+- ✅ Control server on 127.0.0.1:47800 while the app runs (falls back to 47801-47809, writes a port file)
+- ✅ `nova-mcp` stdio MCP server in the app bundle for Claude Desktop / Cowork; finds the app by port file or handshake
 - ✅ `get_view` reports what the window shows to an agent
 - 📝 In-app agent panel for local models (Ollama, LM Studio)
 
-### Commands (75)
+### Commands (78)
 Song and transport: get_song_state, new_song, save_song, open_song, set_tempo, set_time_signature,
 play, stop, record, set_position, set_loop, set_metronome, undo, redo, get_view,
-export_audio, get_export_status
+export_audio, get_export_status, cancel_export, get_app_notice
 
 Tracks and clips: create_track, delete_track, rename_track, set_track_volume, set_track_pan,
 set_track_mute, set_track_solo, create_midi_clip, write_notes, get_notes, edit_notes,
@@ -93,5 +95,5 @@ load_master_device, remove_master_device, set_master_volume, set_sidechain
 
 Plugins, devices, MIDI: scan_plugins, get_scan_status, cancel_scan, list_plugins, load_plugin,
 get_devices, remove_device, move_device, set_device_enabled, get_parameters, set_parameter,
-list_presets, set_preset, save_device_preset, load_device_preset, open_device_window,
+list_presets, set_preset, set_favorite_plugin, save_device_preset, load_device_preset, open_device_window,
 list_midi_inputs, set_midi_input, play_note

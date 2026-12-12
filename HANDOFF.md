@@ -5,7 +5,7 @@ change anything in it. A separate version keeps evolving elsewhere; later the ow
 compare the two and merge the best parts. To make that comparison easy, keep `FEATURES.md`
 up to date and write clear commit messages.
 
-Snapshot taken 2026-12-12 from `main` at commit `7f2085b`.
+Snapshot taken 2026-12-12 from `main` at commit `f0538fd`.
 
 ## 1. Goal
 
@@ -64,15 +64,23 @@ cmake --build build-linux
 ```
 An ALSA/MIDI assertion printed in containers without sound hardware is harmless.
 
-### macOS arm64 (the real app)
-Needs macOS 12+, Xcode or its command line tools, CMake (`brew install cmake`).
-```bash
-./scripts/build-mac.sh            # bootstrap, Xcode build, tests, finish-app.sh
-open build/Nova_artefacts/Release/Nova.app
-```
+### macOS arm64 (the real app, built locally on the owner's Mac)
+Follow **`docs/local-build.md`** for requirements (full Xcode, CMake), disk space (about 5 GB free
+with Xcode installed, plus about 15 GB if Xcode still has to be installed) and the build steps.
+In short: `./scripts/build-mac.sh`, then `open build/Nova_artefacts/Release/Nova.app`.
+
+Two differences for **this** copy, because it runs on the same Mac as the other Nova:
+- Clone **your own repo** (`nova-gemini`, or the folder you were given) into its **own folder**, for
+  example `~/Documents/nova-gemini`. Never build inside, push to, or delete anything in the other
+  version's folder or the `anondevomega/local-ai-daw` repo. Where `docs/local-build.md` says to
+  push to `local-ai-daw`'s `main`, read that as your own repo.
+- Do the side-by-side identity change in section 4a before your first local build, so your app
+  never replaces or talks over the other one.
+- Quit your running Nova before rebuilding; never touch the other Nova while it runs.
+
 `scripts/finish-app.sh` copies the `nova-mcp` and `nova-scan` helpers into the bundle, adds the
-privacy strings (microphone etc.) and ad-hoc signs it so Apple Silicon will run it.
-`Nova --demo` starts with an example song built entirely through the Command API.
+privacy strings and ad-hoc signs it so Apple Silicon will run it. First launch may need
+`xattr -cr <app>`. `Nova --demo` starts with an example song built through the Command API.
 
 ### CI (`.github/workflows/build.yml`)
 - `tests-linux` on every push and PR: builds and runs `NovaTests`.
@@ -98,7 +106,7 @@ docs        ARCHITECTURE.md (short version of the plan) and screenshots.
   `MixCommands.cpp`, `DeviceCommands.cpp`). Each command has a name, description, a JSON Schema
   for its arguments, and a flag for whether it changes the song (then it becomes one undo step).
   `CommandApi::listTools()` returns MCP-style tool definitions; `executeJson()` takes
-  `{"name", "arguments"}`. There are **75 commands** today; see `FEATURES.md`.
+  `{"name", "arguments"}`. There are **78 commands** today; see `FEATURES.md`.
 - **Addressing.** Tracks by index in song order. Clips by index on their track ordered by start
   time (`Session::getClipsInOrder`), or by `scene` for clip-grid slots. Note times are beats
   from clip start.
@@ -106,17 +114,39 @@ docs        ARCHITECTURE.md (short version of the plan) and screenshots.
   edit detached from the audio device.
 - **AI control.**
   - `ControlServer` (`src/core/ControlServer.*`): while the app runs it listens on
-    **127.0.0.1:47800**, one JSON request per line, and runs each through the Command API.
-  - `nova-mcp` (`tools/NovaMcp.cpp`): an MCP server over stdio that holds no state and forwards
-    every tool call to port 47800. Shipped at `Nova.app/Contents/Resources/nova-mcp`. Claude
+    **127.0.0.1:47800** (falls back to 47801-47809 if taken), one JSON request per line, and runs
+    each through the Command API. It writes the chosen port to
+    `~/Library/Application Support/Nova/control-port` and answers a `{"method":"hello"}`
+    handshake with `{"app":"Nova"}`.
+  - `nova-mcp` (`tools/NovaMcp.cpp`): an MCP server over stdio that holds no state; it finds the
+    app through the port file or by probing the range with the handshake, then forwards every
+    tool call. Shipped at `Nova.app/Contents/Resources/nova-mcp`. Claude
     Desktop config:
     `{ "mcpServers": { "nova": { "command": "/Applications/Nova.app/Contents/Resources/nova-mcp" } } }`
   - A local-model agent panel (Ollama / LM Studio inside the app) is **planned, not built**.
 - **Plugins.** `PluginScanService` runs `nova-scan` once per plugin in a child process, so a
   crashing plugin cannot take the app down. `PluginCatalog` + `PluginClassifier` group the
   browser by type and brand.
-- **Startup.** The audio device is opened under a watchdog (`src/Main.cpp`) so an unresponsive
-  device cannot freeze launch.
+- **Robustness.** The audio device is opened under a watchdog (`src/Main.cpp`); if the main
+  thread freezes for two minutes Nova restarts itself and `get_app_notice` reports why.
+
+### 4a. Running side by side with the other Nova (do this first)
+
+The owner runs both versions on one Mac. Out of the box they would clash: same app name and
+bundle id (`com.nova.daw`), same settings folder, same port range and same port file, and the
+other version's `nova-mcp` would happily connect to yours because the handshake only checks
+`"app":"Nova"`. Give your copy its own identity:
+
+| What | Where | Change to |
+| --- | --- | --- |
+| Control port | `ControlServer::defaultPort` in `src/core/ControlServer.h`, `port` in `tools/NovaMcp.cpp` | **47810** (fallback 47811-47819; stay outside 47800-47809) |
+| Handshake name | `"app"` in `src/core/ControlServer.cpp` and the check in `tools/NovaMcp.cpp` | `Nova Gemini` |
+| Port file / settings folder | `ControlServer::portFile()` and any `Nova` application-data folder | `Nova Gemini` |
+| App name and bundle id | `PRODUCT_NAME`, `BUNDLE_ID` in `CMakeLists.txt`, `getApplicationName()` in `src/Main.cpp` | `NovaGemini`, `com.nova.daw.gemini` (then update the `Nova.app` / `Nova_artefacts` paths in `scripts/build-mac.sh` and `.github/workflows/build.yml`) |
+
+Register it in Claude Desktop under a different server name, e.g. `"nova-gemini"`, pointing at
+your bundle's `nova-mcp`. Keep the Linux tests passing after the change. These few lines are the
+only intended identity difference between the two versions.
 
 ## 5. Open bugs (known, not fixed at snapshot time)
 
@@ -159,5 +189,6 @@ Command API); render stems. Keep the Command API the single entry point.
 
 - Keep `main` building and `NovaTests` passing; CI must stay green.
 - Update `FEATURES.md` whenever you add, change or remove a feature, marking what you changed.
-- Do not rename the app, the bundle id, port 47800 or existing command names/arguments without a
-  strong reason: it makes merging the two versions much harder. Add new commands instead.
+- Apart from the side-by-side identity change in 4a, do not rename things or change existing
+  command names/arguments: it makes merging the two versions much harder. Add new commands instead.
+- Push only to your own repo. Never push to `anondevomega/local-ai-daw`.
