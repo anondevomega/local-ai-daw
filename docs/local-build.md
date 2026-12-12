@@ -3,14 +3,17 @@
 Faster than waiting for GitHub (a few minutes instead of 10 to 40).
 
 ## Needs
-- Apple Silicon Mac, full Xcode (not only the command line tools: the project uses the Xcode generator), CMake, Ninja is optional.
-- Free space: about 5 GB if Xcode is already installed (about 300 MB of source, 2 to 3 GB for a Release build, headroom for the compiler). If Xcode is not installed, add about 15 GB for it.
+- Apple Silicon Mac, CMake (a portable CMake.app works), and either full Xcode or just the Command Line Tools.
+  `scripts/build-mac.sh` picks the Xcode generator when Xcode is installed, otherwise Unix Makefiles with `/usr/bin/make`, so Xcode is not required.
+- Free space: about 5 GB for source plus a Release build (about 300 MB of source, 2 to 3 GB for the build, headroom for the compiler).
+  If the internal disk is nearly full, put the clone and the build on an external drive: `BUILD_DIR=/Volumes/<drive>/nova-build ./scripts/build-mac.sh`.
+  Make sure the drive is responding first (`ls /Volumes/<drive>`), because a stalled drive freezes the build.
 
 ## Steps
 ```
 git clone --depth 1 https://github.com/anondevomega/local-ai-daw.git
 cd local-ai-daw
-./scripts/build-mac.sh          # bootstraps the pinned submodules, builds, runs the tests, finishes the app
+CMAKE=/path/to/cmake ./scripts/build-mac.sh   # (CMAKE is optional if cmake is on your PATH) bootstraps the pinned submodules, builds, runs the tests, finishes the app
 open build/Nova_artefacts/Release/Nova.app
 ```
 To update later: `git pull`, then `./scripts/build-mac.sh` again (incremental, much faster).
