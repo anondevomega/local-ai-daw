@@ -46,12 +46,23 @@ public:
             props.saveIfNeeded();
         }
         openAudioSafely();
-        startFreezeWatchdog();
 
         session = std::make_unique<Session> (*engine);
-        session->startupNotice = audioNotice;
         api = std::make_unique<CommandApi> (*session);
         control = std::make_unique<ControlServer> (*api);   // lets nova-mcp (Claude Desktop) drive this window
+        window = std::make_unique<MainWindow> (*api);
+
+        bool openedExplicit = openFromCommandLine (commandLine);
+        if (pendingOpenCommandLine.isNotEmpty())
+            openedExplicit = openFromCommandLine (std::exchange (pendingOpenCommandLine, {})) || openedExplicit;
+
+        if (commandLine.contains ("--demo"))
+            buildDemoSong();
+        else if (! openedExplicit)
+            openMostRecentSong();
+
+        startFreezeWatchdog();
+        session->startupNotice = audioNotice;
         if (! control->isListening())
             session->startupNotice += juce::String (session->startupNotice.isEmpty() ? "" : "\n\n")
                                     + "Nova could not open its control port (127.0.0.1:47800-47809 are all in use), so Claude Desktop cannot connect. "
@@ -61,12 +72,6 @@ public:
             session->startupNotice += juce::String (session->startupNotice.isEmpty() ? "" : "\n\n")
                                     + "Port " + juce::String (ControlServer::defaultPort) + " was taken by another app, so Nova's control server uses port "
                                     + juce::String (control->getPort()) + ". nova-mcp finds it automatically.";
-        window = std::make_unique<MainWindow> (*api);
-
-        openFromCommandLine (commandLine);
-
-        if (commandLine.contains ("--demo"))
-            buildDemoSong();
 
         if (audioNotice.isNotEmpty())
             juce::MessageManager::callAsync ([notice = audioNotice]
@@ -156,35 +161,65 @@ public:
     void anotherInstanceStarted (const juce::String& commandLine) override
     {
         openFromCommandLine (commandLine);
+        if (pendingOpenCommandLine.isNotEmpty())
+            openFromCommandLine (std::exchange (pendingOpenCommandLine, {}));
     }
 
-    void openFromCommandLine (const juce::String& commandLine)
+    bool openFromCommandLine (const juce::String& commandLine)
     {
+        if (commandLine.trim().isEmpty())
+            return false;
+
+        // On macOS, "open -a Nova song.novasong" or Finder double-click can deliver application:openFile:
+        // (anotherInstanceStarted) before initialise() finishes creating session/api/window. Queue it.
         if (api == nullptr)
+        {
+            pendingOpenCommandLine = commandLine;
+            return false;
+        }
+
+        auto f = Session::extractSongFileFromCommandLine (commandLine);
+        if (f.existsAsFile())
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("path", f.getFullPathName());
+            return api->execute ("open_song", juce::var (o)).ok;
+        }
+        return false;
+    }
+
+    void openMostRecentSong()
+    {
+        if (api == nullptr || engine == nullptr)
             return;
 
-        // Finder passes the path as one string, spaces and all, so try the whole line before splitting it.
-        juce::StringArray candidates;
-        candidates.add (commandLine.trim().unquoted());
-        candidates.addArray (juce::StringArray::fromTokens (commandLine, true));
-
-        for (auto& arg : candidates)
+        juce::File target (engine->getPropertyStorage().getPropertiesFile().getValue ("nova.lastSongFile"));
+        if (! target.existsAsFile())
         {
-            auto path = arg.unquoted();
-            if (path.startsWith ("file://"))
-                path = juce::URL::removeEscapeChars (path.fromFirstOccurrenceOf ("file://", false, false));
-            juce::File f (path);
+            // Fall back to the most recently modified .novasong in ~/Documents/Nova.
+            auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Nova");
+            juce::Time newest;
+            if (dir.isDirectory())
+                for (auto& entry : juce::RangedDirectoryIterator (dir, false, "*.novasong", juce::File::findFiles))
+                {
+                    auto f = entry.getFile();
+                    if (f.getLastModificationTime() > newest)
+                    {
+                        newest = f.getLastModificationTime();
+                        target = f;
+                    }
+                }
+        }
 
-            if (f.existsAsFile() && (f.hasFileExtension ("novasong") || f.hasFileExtension ("lwsong")))
-            {
-                api->execute ("open_song", juce::JSON::parse ("{\"path\": " + juce::JSON::toString (path, true) + "}"));
-                break;
-            }
+        if (target.existsAsFile())
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("path", target.getFullPathName());
+            api->execute ("open_song", juce::var (o));
         }
     }
 
-    juce::String audioNotice;
-
+    juce::String pendingOpenCommandLine;
     //==============================================================================
     /** If the main thread stops responding for two minutes (a plugin waiting on a dead drive or a licence prompt,
         say), Nova restarts itself instead of staying frozen, and says what happened on the next start. */
@@ -259,6 +294,8 @@ public:
         }
         freezeWatchdog = std::make_unique<FreezeWatchdog> (props);
     }
+
+    juce::String audioNotice;
 
     void shutdown() override
     {

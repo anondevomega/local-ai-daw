@@ -103,6 +103,7 @@ private:
     void clampScroll();
     juce::var withScene (juce::var);
     int heldPreviewPitch = -1;
+    uint64_t lastLiveMaskLo = 0, lastLiveMaskHi = 0;
     void zoomRows (int delta);
 };
 

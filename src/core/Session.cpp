@@ -1,17 +1,69 @@
 #include "Session.h"
+#include "AifcAudioFormat.h"
+#if JUCE_MAC
+ #include <CoreFoundation/CoreFoundation.h>
+#endif
 
 namespace nova
 {
 static const juce::Identifier trackKindProperty ("novaKind");
 static const juce::Identifier legacyTrackKindProperty ("loopwrightKind"); // songs saved before the rename to Nova
 
+struct Session::LiveMidiMonitor final : public te::PhysicalMidiInputDevice::Listener
+{
+    explicit LiveMidiMonitor (Session& s) : owner (s) {}
+    void handleIncomingMidiMessage (const juce::MidiMessage& msg) override
+    {
+        if (msg.isNoteOn (false))
+            owner.setLiveNoteBit (msg.getNoteNumber(), true);
+        else if (msg.isNoteOff (true))
+            owner.setLiveNoteBit (msg.getNoteNumber(), false);
+        else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+        {
+            owner.liveNotesLo.store (0, std::memory_order_relaxed);
+            owner.liveNotesHi.store (0, std::memory_order_relaxed);
+        }
+    }
+    Session& owner;
+};
+
+void Session::attachMidiMonitors()
+{
+    if (midiMonitor == nullptr)
+        return;
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+        if (auto* phys = dynamic_cast<te::PhysicalMidiInputDevice*> (d.get()))
+        {
+            phys->removeListener (midiMonitor.get());
+            phys->addListener (midiMonitor.get());
+        }
+}
+
+void Session::detachMidiMonitors()
+{
+    if (midiMonitor == nullptr)
+        return;
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+        if (auto* phys = dynamic_cast<te::PhysicalMidiInputDevice*> (d.get()))
+            phys->removeListener (midiMonitor.get());
+}
+
 Session::Session (te::Engine& e) : engine (e)
 {
+    auto& fm = engine.getAudioFileFormatManager();
+    // getNamedFormat falls back to the default (WAV) format when the name is unknown, so compare the name it returns.
+    if (auto* known = fm.getNamedFormat ("AIFC audio file"); known == nullptr || known->getFormatName() != "AIFC audio file")
+        fm.addFormat ([] { return new AifcAudioFormat(); }, false, false);
+
+    midiMonitor = std::make_unique<LiveMidiMonitor> (*this);
+    attachMidiMonitors();
+
     newSong();
 }
 
 Session::~Session()
 {
+    detachMidiMonitors();
     if (edit != nullptr)
         edit->getTransport().stop (false, true);
 }
@@ -30,7 +82,70 @@ void Session::setEdit (std::unique_ptr<te::Edit> newEdit)
     edit = std::move (newEdit);
     edit->playInStopEnabled = true;
     edit->getTransport().ensureContextAllocated();
+    cachedLoopRange = edit->getTransport().getLoopRange();
+    cachedLooping = edit->getTransport().looping.get();
+    cachedPosition = edit->getTransport().getPosition();
     listeners.call ([] (Listener& l) { l.songReplaced(); });
+}
+
+void Session::beginRender()
+{
+    if (edit != nullptr)
+    {
+        auto& tc = edit->getTransport();
+        cachedLoopRange = tc.getLoopRange();
+        cachedLooping = tc.looping.get();
+        cachedPosition = tc.getPosition();
+    }
+    renderInProgress = true;
+}
+
+void Session::endRender()
+{
+    renderInProgress = false;
+}
+
+te::TimeRange Session::getLoopRange() const
+{
+    if (renderInProgress.load() || edit == nullptr)
+        return cachedLoopRange;
+
+    cachedLoopRange = edit->getTransport().getLoopRange();
+    return cachedLoopRange;
+}
+
+bool Session::isLooping() const
+{
+    if (renderInProgress.load() || edit == nullptr)
+        return cachedLooping;
+
+    cachedLooping = edit->getTransport().looping.get();
+    return cachedLooping;
+}
+
+te::TimePosition Session::getTransportPosition() const
+{
+    if (renderInProgress.load() || edit == nullptr)
+        return cachedPosition;
+
+    cachedPosition = edit->getTransport().getPosition();
+    return cachedPosition;
+}
+
+bool Session::isPlaying() const
+{
+    if (renderInProgress.load() || edit == nullptr)
+        return false;
+
+    return edit->getTransport().isPlaying();
+}
+
+bool Session::isRecording() const
+{
+    if (renderInProgress.load() || edit == nullptr)
+        return false;
+
+    return edit->getTransport().isRecording();
 }
 
 void Session::newSong (const juce::File& file)
@@ -57,6 +172,9 @@ juce::Result Session::openSong (const juce::File& file)
         return juce::Result::fail ("Could not read " + file.getFileName());
 
     setEdit (std::move (loaded));
+    auto& props = engine.getPropertyStorage().getPropertiesFile();
+    props.setValue ("nova.lastSongFile", file.getFullPathName());
+    props.saveIfNeeded();
     return juce::Result::ok();
 }
 
@@ -70,7 +188,7 @@ juce::Result Session::saveSong (const juce::File& asFile)
     // Ask every hosted plugin for its current state now, so patches and settings changed since the last
     // automatic flush (a Dynamics knob, a loaded patch) are in the file.
     for (auto* p : te::getAllPlugins (*edit, false))
-        p->flushPluginStateToValueTree();
+        flushPluginState (*p);
 
     te::EditFileOperations ops (*edit);
 
@@ -81,6 +199,9 @@ juce::Result Session::saveSong (const juce::File& asFile)
         edit->editFileRetriever = [target] { return target; };
 
     edit->resetChangedStatus();
+    auto& props = engine.getPropertyStorage().getPropertiesFile();
+    props.setValue ("nova.lastSongFile", target.getFullPathName());
+    props.saveIfNeeded();
     return juce::Result::ok();
 }
 
@@ -221,10 +342,35 @@ void Session::setLiveMidiTrack (te::AudioTrack* track)
     }
 
     edit->restartPlayback();
+    attachMidiMonitors();
+}
+
+void Session::setLiveNoteBit (int note, bool on) noexcept
+{
+    if (note < 0 || note > 127)
+        return;
+    auto& target = note < 64 ? liveNotesLo : liveNotesHi;
+    uint64_t bit = uint64_t { 1 } << (note & 63);
+    if (on) target.fetch_or (bit, std::memory_order_relaxed);
+    else    target.fetch_and (~bit, std::memory_order_relaxed);
+}
+
+bool Session::isLiveMidiNoteActive (int note) const noexcept
+{
+    if (note < 0 || note > 127)
+        return false;
+    uint64_t mask = (note < 64 ? liveNotesLo : liveNotesHi).load (std::memory_order_relaxed);
+    return (mask & (uint64_t { 1 } << (note & 63))) != 0;
+}
+
+std::pair<uint64_t, uint64_t> Session::getLiveMidiNoteMask() const noexcept
+{
+    return { liveNotesLo.load (std::memory_order_relaxed), liveNotesHi.load (std::memory_order_relaxed) };
 }
 
 void Session::sendKeyboardNote (int note, int velocity)
 {
+    setLiveNoteBit (note, velocity > 0);
     for (auto& d : engine.getDeviceManager().getMidiInDevices())
         if (d->getName() == keyboardDeviceName)
             if (auto* v = dynamic_cast<te::VirtualMidiInputDevice*> (d.get()))
@@ -294,6 +440,138 @@ int Session::getBeatsPerBar() const
         return ts->numerator.get();
 
     return 4;
+}
+
+//==============================================================================
+bool Session::hasEmptyJucePluginState (const juce::MemoryBlock& mb)
+{
+    if (mb.getSize() == 0)
+        return true;
+
+   #if JUCE_MAC
+    if (CFDataRef cfData = CFDataCreateWithBytesNoCopy (kCFAllocatorDefault,
+                                                        static_cast<const UInt8*> (mb.getData()),
+                                                        (CFIndex) mb.getSize(),
+                                                        kCFAllocatorNull))
+    {
+        CFPropertyListRef plist = CFPropertyListCreateWithData (kCFAllocatorDefault, cfData,
+                                                                kCFPropertyListImmutable, nullptr, nullptr);
+        CFRelease (cfData);
+        if (plist != nullptr)
+        {
+            bool empty = false;
+            if (CFGetTypeID (plist) == CFDictionaryGetTypeID())
+            {
+                auto* dict = static_cast<CFDictionaryRef> (plist);
+                CFTypeRef val = CFDictionaryGetValue (dict, CFSTR ("jucePluginState"));
+                if (val != nullptr && CFGetTypeID (val) == CFDataGetTypeID())
+                    empty = (CFDataGetLength (static_cast<CFDataRef> (val)) == 0);
+            }
+            CFRelease (plist);
+            return empty;
+        }
+    }
+   #endif
+
+    // Cross-platform XML plist check (also used by unit tests on Linux/macOS).
+    auto text = mb.toString();
+    if (text.contains ("<key>jucePluginState</key>"))
+    {
+        auto afterKey = text.fromFirstOccurrenceOf ("<key>jucePluginState</key>", false, false).trimStart();
+        if (afterKey.startsWith ("<data/>"))
+            return true;
+        if (afterKey.startsWith ("<data>"))
+        {
+            auto inner = afterKey.fromFirstOccurrenceOf ("<data>", false, false)
+                                 .upToFirstOccurrenceOf ("</data>", false, false).trim();
+            if (inner.isEmpty())
+                return true;
+        }
+    }
+
+    return false;
+}
+
+static bool isUsableBase64State (const juce::String& base64)
+{
+    if (base64.isEmpty())
+        return false;
+    juce::MemoryBlock mb;
+    if (! mb.fromBase64Encoding (base64))
+        return false;
+    return ! Session::hasEmptyJucePluginState (mb);
+}
+
+void Session::flushPluginState (te::Plugin& p)
+{
+    auto prevState = p.state.getProperty (te::IDs::state).toString();
+    const bool prevUsable = isUsableBase64State (prevState);
+
+    p.flushPluginStateToValueTree();
+
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+    auto* pi = ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+    if (pi == nullptr)
+        return;
+
+    auto flushedState = p.state.getProperty (te::IDs::state).toString();
+    if (isUsableBase64State (flushedState))
+        return;
+
+    // Some plugins (notably Spitfire LABS / BBC SO AU/VST3) return an empty jucePluginState when
+    // Tracktion calls suspendProcessing(true) before getStateInformation. Query directly on the
+    // message thread while active, and retry once after pumping the message loop if needed.
+    juce::MemoryBlock direct;
+    pi->getStateInformation (direct);
+
+    if (hasEmptyJucePluginState (direct))
+    {
+        if (auto* mm = juce::MessageManager::getInstanceWithoutCreating())
+            if (mm->isThisTheMessageThread())
+                mm->runDispatchLoopUntil (25);
+
+        direct.reset();
+        pi->getStateInformation (direct);
+    }
+
+    if (hasEmptyJucePluginState (direct))
+    {
+        direct.reset();
+        pi->getCurrentProgramStateInformation (direct);
+    }
+
+    if (! hasEmptyJucePluginState (direct))
+        p.state.setProperty (te::IDs::state, direct.toBase64Encoding(), &p.edit.getUndoManager());
+    else if (prevUsable)
+        p.state.setProperty (te::IDs::state, prevState, nullptr);
+}
+
+juce::File Session::extractSongFileFromCommandLine (const juce::String& commandLine)
+{
+    if (commandLine.trim().isEmpty())
+        return {};
+
+    // Finder passes the path as one string, spaces and all, so try the whole line before splitting it.
+    juce::StringArray candidates;
+    candidates.add (commandLine.trim().unquoted());
+    candidates.addArray (juce::StringArray::fromTokens (commandLine, true));
+
+    auto cwd = juce::File::getCurrentWorkingDirectory();
+
+    for (auto& arg : candidates)
+    {
+        auto path = arg.trim().unquoted();
+        if (path.isEmpty() || path.startsWith ("-"))
+            continue;
+        if (path.startsWith ("file://"))
+            path = juce::URL::removeEscapeChars (path.fromFirstOccurrenceOf ("file://", false, false));
+
+        juce::File f = juce::File::isAbsolutePath (path) ? juce::File (path) : cwd.getChildFile (path);
+        if (f.existsAsFile() && (f.hasFileExtension ("novasong") || f.hasFileExtension ("lwsong")))
+            return f;
+    }
+
+    return {};
 }
 
 } // namespace nova

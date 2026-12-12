@@ -51,6 +51,15 @@ juce::var describeClip (Session& s, te::Clip& c, int index)
 
     if (auto* mc = dynamic_cast<te::MidiClip*> (&c))
         clip.getDynamicObject()->setProperty ("note_count", mc->getSequence().getNumNotes());
+    else if (auto* wc = dynamic_cast<te::WaveAudioClip*> (&c))
+    {
+        auto* o = clip.getDynamicObject();
+        o->setProperty ("file", wc->getSourceFileReference().getFile().getFullPathName());
+        o->setProperty ("gain_db", (double) wc->getGainDB());
+        o->setProperty ("pitch_semitones", (double) wc->getPitchChange());
+        o->setProperty ("speed_ratio", wc->getSpeedRatio());
+        o->setProperty ("warp", wc->getAutoTempo() || wc->getTimeStretchMode() != te::TimeStretcher::disabled);
+    }
 
     juce::ignoreUnused (s);
     return clip;
@@ -82,7 +91,6 @@ juce::var describeTrack (Session& s, te::AudioTrack& t, int index)
 juce::var songState (Session& s)
 {
     auto& edit = s.getEdit();
-    auto& tc = s.getTransport();
     auto* ts = edit.tempoSequence.getTimeSig (0);
 
     juce::Array<juce::var> tracks;
@@ -90,16 +98,16 @@ juce::var songState (Session& s)
     for (auto* t : s.getTracks())
         tracks.add (describeTrack (s, *t, i++));
 
-    auto loop = tc.getLoopRange();
+    auto loop = s.getLoopRange();
 
     return obj ({ { "file", s.getSongFile().getFullPathName() },
                   { "tempo_bpm", edit.tempoSequence.getTempo (0)->getBpm() },
                   { "time_signature", ts != nullptr ? ts->getStringTimeSig() : juce::String ("4/4") },
-                  { "position_beats", s.secondsToBeats (tc.getPosition().inSeconds()) },
-                  { "playing", tc.isPlaying() },
-                  { "recording", tc.isRecording() },
+                  { "position_beats", s.secondsToBeats (s.getTransportPosition().inSeconds()) },
+                  { "playing", s.isPlaying() },
+                  { "recording", s.isRecording() },
                   { "metronome", edit.clickTrackEnabled.get() },
-                  { "loop", obj ({ { "enabled", tc.looping.get() },
+                  { "loop", obj ({ { "enabled", s.isLooping() },
                                    { "start_beats", s.secondsToBeats (loop.getStart().inSeconds()) },
                                    { "end_beats", s.secondsToBeats (loop.getEnd().inSeconds()) } }) },
                   { "tracks", tracks } });
@@ -173,18 +181,38 @@ void registerCoreCommands (CommandApi& api)
     //==============================================================================
     // Transport
     api.add ({ "play", "Starts playback from the current position.", Schema::object ({}), false,
-               [] (Session& s, const Args&) { s.getTransport().play (false); return CommandResult::success(); } });
+               [] (Session& s, const Args&)
+               {
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish");
+                   s.getTransport().play (false);
+                   return CommandResult::success();
+               } });
 
     api.add ({ "stop", "Stops playback or recording.", Schema::object ({}), false,
-               [] (Session& s, const Args&) { s.getTransport().stop (false, false); return CommandResult::success(); } });
+               [] (Session& s, const Args&)
+               {
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish");
+                   s.getTransport().stop (false, false);
+                   return CommandResult::success();
+               } });
 
     api.add ({ "record", "Starts recording on armed tracks.", Schema::object ({}), false,
-               [] (Session& s, const Args&) { s.getTransport().record (false); return CommandResult::success(); } });
+               [] (Session& s, const Args&)
+               {
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish");
+                   s.getTransport().record (false);
+                   return CommandResult::success();
+               } });
 
     api.add ({ "set_position", "Moves the playhead to a beat (0 = song start).",
                Schema::object ({ P { "beats", "number", "Position in beats", true, range (0, 1e6) } }), false,
                [] (Session& s, const Args& a)
                {
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish");
                    s.getTransport().setPosition (te::TimePosition::fromSeconds (s.beatsToSeconds (juce::jmax (0.0, a.number ("beats", 0)))));
                    return CommandResult::success();
                } });
@@ -195,6 +223,8 @@ void registerCoreCommands (CommandApi& api)
                                  P { "enabled", "boolean", "Loop on (default true)" } }), false,
                [] (Session& s, const Args& a)
                {
+                   if (s.renderInProgress.load())
+                       return CommandResult::failure ("An export is still rendering; wait for get_export_status to finish");
                    auto start = juce::jmax (0.0, a.number ("start_beats", 0));
                    auto len = a.number ("length_beats", 0);
                    if (len <= 0)
@@ -417,6 +447,35 @@ void registerCoreCommands (CommandApi& api)
                    if (dest != t)
                        c->moveTo (*dest);
                    return CommandResult::success();
+               } });
+
+    api.add ({ "resize_clip", "Changes a clip's length (and optionally its start beat when trimming the left edge).",
+               Schema::object ({ trackArg, clipArg,
+                                 P { "length_beats", "number", "New length in beats (> 0)", true, range (0.125, 1e6) },
+                                 P { "start_beats", "number", "Optional new start in beats when dragging the left edge", false, range (0, 1e6) } }), true,
+               [] (Session& s, const Args& a)
+               {
+                   juce::String error;
+                   auto* t = trackFrom (s, a, error);
+                   FAIL_IF_NULL (t)
+                   auto* c = clipFrom (*t, a, error);
+                   FAIL_IF_NULL (c)
+                   auto lenBeats = a.number ("length_beats", 0.0);
+                   if (lenBeats <= 0.0)
+                       return CommandResult::failure ("length_beats must be more than 0");
+
+                   auto startBeats = a.has ("start_beats") ? juce::jmax (0.0, a.number ("start_beats", 0.0))
+                                                           : c->getEditBeatRange().getStart().inBeats();
+                   auto newStart = te::TimePosition::fromSeconds (s.beatsToSeconds (startBeats));
+                   auto newEnd   = te::TimePosition::fromSeconds (s.beatsToSeconds (startBeats + lenBeats));
+
+                   if (a.has ("start_beats"))
+                       c->setStart (newStart, true, false);
+                   c->setEnd (newEnd, true);
+
+                   auto clips = sortedClips (*t);
+                   auto idx = (int) std::distance (clips.begin(), std::find (clips.begin(), clips.end(), c));
+                   return CommandResult::success (describeClip (s, *c, idx));
                } });
 
     api.add ({ "duplicate_clip", "Copies a clip and places the copy right after it (like Cmd+D). Use count for several copies in a row.",

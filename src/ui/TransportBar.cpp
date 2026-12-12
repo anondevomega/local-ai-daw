@@ -19,17 +19,18 @@ TransportBar::TransportBar (CommandApi& a) : api (a)
     stopButton.onClick   = [this]
     {
         // Second press of stop returns to the start, like most DAWs.
-        if (! api.getSession().getTransport().isPlaying())
+        if (! api.getSession().isPlaying())
             run ("set_position", objWith ("beats", 0));
         run ("stop");
     };
-    recordButton.onClick = [this] { run (api.getSession().getTransport().isRecording() ? "stop" : "record"); };
+    recordButton.onClick = [this] { run (api.getSession().isRecording() ? "stop" : "record"); };
     clickButton.onClick  = [this] { run ("set_metronome", objWith ("enabled", ! api.getSession().getEdit().clickTrackEnabled.get())); };
     loopButton.onClick   = [this]
     {
-        auto& tc = api.getSession().getTransport();
         auto& s = api.getSession();
-        auto range = tc.getLoopRange();
+        if (s.renderInProgress.load())
+            return;
+        auto range = s.getLoopRange();
         auto start = s.secondsToBeats (range.getStart().inSeconds());
         auto len = s.secondsToBeats (range.getEnd().inSeconds()) - start;
 
@@ -42,7 +43,7 @@ TransportBar::TransportBar (CommandApi& a) : api (a)
         auto* o = new juce::DynamicObject();
         o->setProperty ("start_beats", start);
         o->setProperty ("length_beats", len);
-        o->setProperty ("enabled", ! tc.looping.get());
+        o->setProperty ("enabled", ! s.isLooping());
         run ("set_loop", juce::var (o));
     };
     settingsButton.onClick = [this] { if (onAudioSettings) onAudioSettings(); };
@@ -83,8 +84,10 @@ TransportBar::TransportBar (CommandApi& a) : api (a)
         addAndMakeVisible (l);
         l.setEditable (false, true, false);
         l.setJustificationType (juce::Justification::centred);
-        l.setColour (juce::Label::backgroundColourId, Palette::panelRaised);
-        l.setColour (juce::Label::outlineColourId, Palette::outline);
+        l.setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+        l.setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
+        l.setColour (juce::Label::backgroundWhenEditingColourId, Palette::panelRaised.withAlpha (0.9f));
+        l.setColour (juce::Label::outlineWhenEditingColourId, Appearance::accent().withAlpha (0.7f));
         l.setFont (juce::FontOptions (15.0f, juce::Font::bold));
     };
     setupValue (tempoLabel);
@@ -131,9 +134,9 @@ TransportBar::TransportBar (CommandApi& a) : api (a)
 
 void TransportBar::refreshLook()
 {
-    positionLabel.setColour (juce::Label::backgroundColourId, Palette::background.withAlpha (0.85f));
+    positionLabel.setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
     positionLabel.setColour (juce::Label::textColourId, Appearance::accent().brighter (0.4f));
-    positionLabel.setColour (juce::Label::outlineColourId, Appearance::accent().withAlpha (0.35f));
+    positionLabel.setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
     repaint();
 }
 
@@ -147,11 +150,10 @@ void TransportBar::refresh()
 {
     auto& s = api.getSession();
     auto& edit = s.getEdit();
-    auto& tc = s.getTransport();
 
-    playButton.setToggleState (tc.isPlaying(), juce::dontSendNotification);
-    recordButton.setToggleState (tc.isRecording(), juce::dontSendNotification);
-    loopButton.setToggleState (tc.looping.get(), juce::dontSendNotification);
+    playButton.setToggleState (s.isPlaying(), juce::dontSendNotification);
+    recordButton.setToggleState (s.isRecording(), juce::dontSendNotification);
+    loopButton.setToggleState (s.isLooping(), juce::dontSendNotification);
     clickButton.setToggleState (edit.clickTrackEnabled.get(), juce::dontSendNotification);
 
     if (! tempoLabel.isBeingEdited())
@@ -160,7 +162,7 @@ void TransportBar::refresh()
     if (! sigLabel.isBeingEdited())
         sigLabel.setText (edit.tempoSequence.getTimeSig (0)->getStringTimeSig(), juce::dontSendNotification);
 
-    auto beats = s.secondsToBeats (tc.getPosition().inSeconds()) + 1.0e-6; // avoid 5.99999 showing as the previous 16th
+    auto beats = s.secondsToBeats (s.getTransportPosition().inSeconds()) + 1.0e-6; // avoid 5.99999 showing as the previous 16th
     auto perBar = s.getBeatsPerBar();
     auto bar = (int) std::floor (beats / perBar) + 1;
     auto beat = (int) std::floor (std::fmod (beats, (double) perBar)) + 1;
@@ -180,6 +182,27 @@ void TransportBar::timerCallback()
 void TransportBar::paint (juce::Graphics& g)
 {
     g.fillAll (Appearance::panel());
+
+    // Rounded, translucent glassy pills for BPM, SIG, and position display — matching the transport buttons.
+    const float alpha = Appearance::get().hasBackdrop()
+                        ? juce::jlimit (0.25f, 1.0f, Appearance::get().getPanelOpacity() + 0.12f)
+                        : 0.45f;
+
+    auto drawPill = [&] (juce::Rectangle<int> bounds, juce::Colour fill, juce::Colour border)
+    {
+        auto r = bounds.toFloat().reduced (0.5f);
+        g.setColour (fill);
+        g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (border);
+        g.drawRoundedRectangle (r, 7.0f, 1.0f);
+    };
+
+    drawPill (tempoLabel.getBounds(), Palette::panelRaised.withAlpha (alpha), juce::Colours::white.withAlpha (0.06f));
+    drawPill (sigLabel.getBounds(),   Palette::panelRaised.withAlpha (alpha), juce::Colours::white.withAlpha (0.06f));
+    drawPill (positionLabel.getBounds(),
+              Palette::background.withAlpha (juce::jlimit (0.20f, 0.65f, Appearance::get().getPanelOpacity())),
+              Appearance::accent().withAlpha (0.28f));
+
     g.setColour (Appearance::accent().withAlpha (0.55f));
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 }

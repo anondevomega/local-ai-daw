@@ -18,15 +18,16 @@ add NSDesktopFolderUsageDescription    "Nova opens songs, samples and plugins yo
 add NSDocumentsFolderUsageDescription  "Nova saves and opens your songs in your Documents folder."
 add NSDownloadsFolderUsageDescription  "Nova opens songs, samples and plugins you choose from your Downloads folder."
 
-if [ -n "${2:-}" ] && [ -f "$2" ]; then
-  cp "$2" "$APP/Contents/Resources/nova-mcp"
-  chmod +x "$APP/Contents/Resources/nova-mcp"
-fi
-
-if [ -n "${3:-}" ] && [ -f "$3" ]; then
-  cp "$3" "$APP/Contents/Resources/nova-scan"
-  chmod +x "$APP/Contents/Resources/nova-scan"
-fi
+# Both helpers are required: without nova-scan no plugin can be scanned, without nova-mcp Claude Desktop can't connect.
+for pair in "nova-mcp:${2:-}" "nova-scan:${3:-}"; do
+  name="${pair%%:*}"; src="${pair#*:}"
+  if [ -z "$src" ] || [ ! -f "$src" ]; then
+    echo "ERROR: helper $name not found (looked at: '${src}'). The app was not finished." >&2
+    exit 1
+  fi
+  cp "$src" "$APP/Contents/Resources/$name"
+  chmod +x "$APP/Contents/Resources/$name"
+done
 
 # Changing the plist invalidates the signature, so sign again (ad hoc: runs on this Mac, not notarized).
 codesign --force --deep --sign - "$APP"

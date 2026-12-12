@@ -20,7 +20,9 @@ else
 fi
 
 "$BUILD_DIR/NovaTests_artefacts/Release/NovaTests"
-./scripts/finish-app.sh "$BUILD_DIR/Nova_artefacts/Release/Nova.app" "$BUILD_DIR/NovaMcp_artefacts/Release/nova-mcp" "$BUILD_DIR/NovaScan_artefacts/Release/nova-scan"
+# The helper's file name depends on the generator (Xcode: PRODUCT_NAME, Makefiles: OUTPUT_NAME), so look for either.
+helper() { for n in "$2" "$3"; do [ -f "$BUILD_DIR/$1_artefacts/Release/$n" ] && { echo "$BUILD_DIR/$1_artefacts/Release/$n"; return; }; done; echo "$BUILD_DIR/$1_artefacts/Release/$2"; }
+./scripts/finish-app.sh "$BUILD_DIR/Nova_artefacts/Release/Nova.app" "$(helper NovaMcp nova-mcp NovaMcp)" "$(helper NovaScan nova-scan NovaScan)"
 echo
 echo "Built: $BUILD_DIR/Nova_artefacts/Release/Nova.app"
 echo "Run it: open $BUILD_DIR/Nova_artefacts/Release/Nova.app"
