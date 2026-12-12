@@ -347,6 +347,12 @@ public:
             }
             expect (! (bool) status["running"], "export finished");
             expect ((double) status["seconds"] > 0.5 && (double) status["seconds"] < 1.5, "end_beats = 2 beats at 120 bpm is about 1 s");
+            // Cancelling a render leaves nothing running and the song usable.
+            expect (api.execute ("export_audio", juce::JSON::parse ("{\"path\": \"" + out.getFullPathName().replace ("\\", "/") + "\", \"tail_seconds\": 0}")).ok);
+            api.execute ("cancel_export");
+            expect (! (bool) api.execute ("get_export_status").data["running"], "no export running after cancel");
+            expect (! api.execute ("cancel_export").ok, "nothing left to cancel");
+            expect (api.execute ("get_song_state").ok);
             out.deleteFile();
         }
 

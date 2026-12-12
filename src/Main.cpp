@@ -167,6 +167,8 @@ public:
 
     void shutdown() override
     {
+        if (session != nullptr)
+            cancelRunningExport (*session);   // never tear the song down under a render thread
         window = nullptr;
         control = nullptr;
         api = nullptr;
