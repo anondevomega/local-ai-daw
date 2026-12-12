@@ -37,6 +37,15 @@ Pinned commits:
 - `libs/JUCE` → `7ff644f65d7daa1428c34b9738ebb5c449dc9172` (https://github.com/juce-framework/JUCE)
 - `libs/tracktion_engine` → `a0d03c5d7f2c6c24c7c25f6e8ead39e7cccf2d99` (https://github.com/Tracktion/tracktion_engine)
 
+If you received this as a plain folder (no `.git`), `scripts/bootstrap.sh` cannot work. Either
+use the full snapshot that already contains `libs/`, or fetch the pinned sources by hand:
+```bash
+git clone https://github.com/juce-framework/JUCE.git libs/JUCE
+git -C libs/JUCE checkout 7ff644f65d7daa1428c34b9738ebb5c449dc9172
+git clone https://github.com/Tracktion/tracktion_engine.git libs/tracktion_engine
+git -C libs/tracktion_engine checkout a0d03c5d7f2c6c24c7c25f6e8ead39e7cccf2d99   # no submodule init
+```
+
 If you update one, JUCE must stay the version Tracktion Engine expects.
 
 Licences: JUCE is AGPLv3/commercial, Tracktion Engine GPLv3/commercial. Fine for personal use.
