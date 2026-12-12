@@ -102,12 +102,15 @@ endif()
 
 # nova-mcp: stdio MCP server for Claude Desktop, forwards to the running app. Needs only juce_core.
 juce_add_console_app(NovaMcp PRODUCT_NAME "nova-mcp")
+# PRODUCT_NAME only reaches Xcode builds; OUTPUT_NAME makes Makefile/Ninja builds produce the same file name.
+set_target_properties(NovaMcp PROPERTIES OUTPUT_NAME "nova-mcp")
 target_sources(NovaMcp PRIVATE tools/NovaMcp.cpp)
 target_compile_definitions(NovaMcp PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(NovaMcp PRIVATE juce::juce_core juce::juce_recommended_config_flags)
 
 # nova-scan: tests a single plugin file in its own process (see tools/NovaScan.cpp).
 juce_add_console_app(NovaScan PRODUCT_NAME "nova-scan")
+set_target_properties(NovaScan PROPERTIES OUTPUT_NAME "nova-scan")
 target_sources(NovaScan PRIVATE tools/NovaScan.cpp)
 target_compile_definitions(NovaScan PRIVATE ${NOVA_DEFINITIONS})
 target_link_libraries(NovaScan PRIVATE juce::juce_audio_processors_headless juce::juce_events juce::juce_recommended_config_flags)
