@@ -52,6 +52,14 @@ public:
         session->startupNotice = audioNotice;
         api = std::make_unique<CommandApi> (*session);
         control = std::make_unique<ControlServer> (*api);   // lets nova-mcp (Claude Desktop) drive this window
+        if (! control->isListening())
+            session->startupNotice += juce::String (session->startupNotice.isEmpty() ? "" : "\n\n")
+                                    + "Nova could not open its control port (127.0.0.1:47800-47809 are all in use), so Claude Desktop cannot connect. "
+                                      "Close the other app using those ports and restart Nova.";
+        else if (control->getPort() != ControlServer::defaultPort)
+            session->startupNotice += juce::String (session->startupNotice.isEmpty() ? "" : "\n\n")
+                                    + "Port " + juce::String (ControlServer::defaultPort) + " was taken by another app, so Nova's control server uses port "
+                                    + juce::String (control->getPort()) + ". nova-mcp finds it automatically.";
         window = std::make_unique<MainWindow> (*api);
 
         openFromCommandLine (commandLine);

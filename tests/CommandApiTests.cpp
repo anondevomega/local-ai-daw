@@ -438,6 +438,13 @@ public:
         {
             ControlServer server (api, 47899);
             expect (server.isListening());
+            // A second server (another copy of Nova, or a fork) falls back to the next free port.
+            {
+                ControlServer second (api, 47899);
+                expect (second.isListening());
+                expectEquals (second.getPort(), 47900);
+                expectEquals (ControlServer::portFile().loadFileAsString().trim(), juce::String (47900));
+            }
 
             juce::String listReply, callReply, errReply;
             std::atomic<bool> finished { false };

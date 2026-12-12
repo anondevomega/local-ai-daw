@@ -16,12 +16,65 @@ juce::var obj (std::initializer_list<std::pair<const char*, juce::var>> props)
     return juce::var (o);
 }
 
+
+// Nova may be on a different port when something else already held 47800. It writes its port to a file; if that
+// is stale, probe the usual range and take the first listener that says it is Nova.
+bool isNova (juce::StreamingSocket& s)
+{
+    const juce::String hello = "{\"method\":\"hello\"}\n";
+    s.write (hello.toRawUTF8(), (int) hello.getNumBytesAsUTF8());
+    juce::MemoryBlock buffer;
+    char c = 0;
+    auto deadline = juce::Time::getMillisecondCounter() + 1500;
+    while (juce::Time::getMillisecondCounter() < deadline)
+    {
+        if (s.waitUntilReady (true, 200) != 1)
+            continue;
+        if (s.read (&c, 1, false) != 1)
+            return false;
+        if (c == '\n')
+            return juce::JSON::parse (buffer.toString()).getProperty ("app", {}).toString() == "Nova";
+        buffer.append (&c, 1);
+    }
+    return false;
+}
+
+int cachedPort = 0;
+
+bool connectToNova (juce::StreamingSocket& socket)
+{
+    juce::Array<int> candidates;
+    if (cachedPort > 0)
+        candidates.add (cachedPort);
+    auto file = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Nova").getChildFile ("control-port");
+    if (auto p = file.loadFileAsString().trim().getIntValue(); p > 0)
+        candidates.addIfNotAlreadyThere (p);
+    for (int p = port; p < port + 10; ++p)
+        candidates.addIfNotAlreadyThere (p);
+
+    for (auto p : candidates)
+    {
+        juce::StreamingSocket probe;
+        if (! probe.connect ("127.0.0.1", p, 500))
+            continue;
+        if (! isNova (probe))
+            continue;               // someone else's server on that port
+        probe.close();
+        if (socket.connect ("127.0.0.1", p, 3000))
+        {
+            cachedPort = p;
+            return true;
+        }
+    }
+    return false;
+}
+
 // One request/response with the app. Returns an empty var if the app isn't reachable.
 juce::var askNova (const juce::var& request, juce::String& problem)
 {
     juce::StreamingSocket socket;
 
-    if (! socket.connect ("127.0.0.1", port, 3000))
+    if (! connectToNova (socket))
     {
         problem = "Nova is not running. Open Nova, then try again.";
         return {};

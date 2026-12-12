@@ -20,6 +20,9 @@ public:
     bool isListening() const noexcept   { return listening; }
     int getPort() const noexcept        { return port; }
 
+    /** Where the chosen port is written for nova-mcp to read. */
+    static juce::File portFile();
+
 private:
     void run() override;
     juce::String handleLine (const juce::String&);
